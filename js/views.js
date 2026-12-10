@@ -1,4 +1,4 @@
-// Canvas views: top-down polar map and slice curve editor.
+// Canvas views: top-down polar map, slice curve editor and the light cone's length chart.
 (function () {
   const WARM = '#f0b35a', COOL = '#7db8ff', GRID = 'rgba(255,255,255,0.14)', LABEL = '#b4b4af';
   const FONT = '11px "Segoe UI", system-ui, sans-serif';
@@ -28,25 +28,36 @@
   P.Map = function (canvas, app) {
     const ctx = canvas.getContext('2d');
     let img = null, lut = null, lutU = null, lutV = null, W = 0, H = 0, cx = 0, cy = 0, R = 0, ext = 0, drag = null, centred = false, shadedN = null, shadedKey = '';
+    // Light cone mode shows the opening mask: the same light on a flat plane in front of it.
+    let flat = false, maskCanvas = null, maskShaded = null, maskKey = '';
     // Screen radius, in CSS pixels, inside which a dragged handle catches on the middle of the map.
     const CENTRE_SNAP = 10;
+    const RADIANS = Math.PI / 180;
+    const coneMode = () => app.view.mode === 'cone';
+    const extent = () => (coneMode() ? app.doc.lc.field : app.view.mapExtent);
+    const bearingNow = () => (coneMode() ? app.doc.lc.bearing : app.view.bearing);
+    // The profile map spaces angles evenly. The flat mask spaces them by their tangent, so a
+    // straight edge in front of the light stays straight.
+    const radiusOf = (v) => (flat ? (Math.tan(Math.min(v, 89.5) * RADIANS) / Math.tan(ext * RADIANS)) * R : (v / ext) * R);
+    const angleOf = (r) => (flat ? Math.atan((r / R) * Math.tan(ext * RADIANS)) / RADIANS : (r / R) * ext);
 
     const toScreen = (v, h) => {
-      const a = (h * Math.PI) / 180, r = (v / ext) * R;
+      const a = (h * Math.PI) / 180, r = radiusOf(v);
       return [cx - r * Math.cos(a), cy + r * Math.sin(a)];
     };
     const fromScreen = (x, y) => {
       const dx = x - cx, dy = y - cy;
       let h = (Math.atan2(dy, -dx) * 180) / Math.PI;
       if (h < 0) h += 360;
-      return [(Math.hypot(dx, dy) / R) * ext, h];
+      return [angleOf(Math.hypot(dx, dy)), h];
     };
 
     function rebuild() {
-      W = canvas.width; H = canvas.height; ext = app.view.mapExtent;
+      W = canvas.width; H = canvas.height; ext = extent(); flat = coneMode();
       cx = W / 2; cy = H / 2; R = Math.min(W, H) / 2 - 24 * (window.devicePixelRatio || 1);
       img = ctx.createImageData(W, H);
       shadedN = null;
+      if (flat) { lut = null; return; }
       lut = new Int32Array(W * H).fill(-1);
       lutU = new Float32Array(W * H);
       lutV = new Float32Array(W * H);
@@ -118,7 +129,8 @@
       const out = [];
       const aimable = !['sliders', 'imported', 'noise'].includes(l.type) && !P.isAdjustment(l);
       if (aimable && l.type !== 'cutoff') out.push({ id: 'aim', at: P.layerToGrid(l, 0, 0) });
-      if (l.type === 'beam' || l.type === 'ring') out.push({ id: 'radius', at: P.layerToGrid(l, l.radius, 180) });
+      if (l.type === 'beam' || l.type === 'ring' || l.type === 'poly') out.push({ id: 'radius', at: P.layerToGrid(l, l.radius, 180) });
+      if (l.type === 'image') out.push({ id: 'size', at: P.layerToGrid(l, l.size, 180) });
       if (l.type === 'repeat') out.push({ id: 'outer', at: P.layerToGrid(l, l.outer, l.phase) });
       if (l.type === 'rect') {
         const T = (deg) => Math.tan((deg * Math.PI) / 180);
@@ -162,12 +174,39 @@
         ctx.closePath();
         ctx.stroke();
       }
+      // Walks a closed path given on the flat plane in front of the light.
+      const onPlane = (pts) => {
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => {
+          const [v, h] = P.layerToGrid(l, (Math.atan(Math.hypot(x, y)) * 180) / Math.PI, (Math.atan2(y, x) * 180) / Math.PI);
+          const [px, py] = toScreen(v, h);
+          if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+        });
+        ctx.closePath();
+        ctx.stroke();
+      };
+      if (l.type === 'poly') {
+        const n = Math.max(3, Math.min(24, Math.round(l.sides || 6))), step = Math.PI / n;
+        const outer = Math.tan((Math.min(l.radius, 85) * Math.PI) / 180), inner = outer * Math.cos(step) * (1 - Math.max(0, Math.min(0.95, l.star || 0)));
+        const pts = [];
+        for (let i = 0; i < 2 * n; i++) { const r = i % 2 ? inner : outer; pts.push([r * Math.cos(i * step), r * Math.sin(i * step)]); }
+        onPlane(pts);
+      }
+      if (l.type === 'image' && l.data) {
+        const w = Math.tan((Math.min(l.size, 85) * Math.PI) / 180), h = (w * l.data.h) / l.data.w;
+        const pts = [];
+        for (let i = 0; i <= 12; i++) pts.push([w * (1 - i / 6), h]);
+        for (let i = 0; i <= 12; i++) pts.push([-w, h * (1 - i / 6)]);
+        for (let i = 0; i <= 12; i++) pts.push([-w * (1 - i / 6), -h]);
+        for (let i = 0; i <= 12; i++) pts.push([w, -h * (1 - i / 6)]);
+        onPlane(pts);
+      }
       if (l.type === 'cutoff') {
-        const a = (l.bearing * Math.PI) / 180, r = (l.edge / ext) * R;
+        const a = (l.bearing * Math.PI) / 180, r = Math.sign(l.edge) * radiusOf(Math.abs(l.edge));
         const px = cx - r * Math.cos(a), py = cy + r * Math.sin(a);
         const tx = Math.sin(a) * R * 2, ty = Math.cos(a) * R * 2;
         ctx.save();
-        ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
+        ctx.beginPath(); if (flat) ctx.rect(cx - R, cy - R, 2 * R, 2 * R); else ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
         ctx.beginPath(); ctx.moveTo(px - tx, py - ty); ctx.lineTo(px + tx, py + ty); ctx.stroke();
         ctx.restore();
       }
@@ -175,13 +214,14 @@
 
     function draw() {
       const resized = fit(canvas);
-      if (resized || !img || ext !== app.view.mapExtent) rebuild();
+      if (resized || !img || ext !== extent() || flat !== coneMode()) rebuild();
       const N = app.comp.N, mode = app.view.mapDisplay;
+      if (flat) drawMask(mode);
       // Shading every pixel is the slow part, so it only reruns when the light, the cone or the
       // display mode changes. Camera moves and other preview-only redraws reuse the last image.
       const spotCone = app.view.applyCone && app.doc.lightType === 'spot';
       const key = mode + (spotCone ? `|${app.doc.cone.inner}|${app.doc.cone.outer}` : '|off');
-      if (N !== shadedN || key !== shadedKey) {
+      if (!flat && (N !== shadedN || key !== shadedKey)) {
         shadedN = N; shadedKey = key;
         const table = app.mapTable(mode, shade);
         const cone = new Float32Array(256);
@@ -200,9 +240,9 @@
           d[i] = table[Math.min(65535, (shaped * 65535) | 0)] | 0xff000000;
         }
       }
-      ctx.putImageData(img, 0, 0);
+      if (!flat) ctx.putImageData(img, 0, 0);
       const dpr = window.devicePixelRatio || 1;
-      const trace = traceLayer();
+      const trace = flat ? null : traceLayer();
       if (trace) {
         ctx.save();
         ctx.globalAlpha = app.view.trace.opacity;
@@ -212,9 +252,11 @@
       ctx.font = FONT.replace('11px', 11 * dpr + 'px');
       ctx.lineWidth = dpr;
       ctx.strokeStyle = GRID;
-      for (let v = 15; v <= ext; v += ext > 90 ? 30 : 15) {
-        ctx.beginPath(); ctx.arc(cx, cy, (v / ext) * R, 0, Math.PI * 2); ctx.stroke();
+      const ringStep = flat ? (ext <= 12 ? 2 : ext <= 25 ? 5 : ext <= 50 ? 10 : 15) : ext > 90 ? 30 : 15;
+      for (let v = ringStep; v <= ext; v += ringStep) {
+        ctx.beginPath(); ctx.arc(cx, cy, radiusOf(v), 0, Math.PI * 2); ctx.stroke();
       }
+      if (flat) ctx.strokeRect(cx - R, cy - R, 2 * R, 2 * R);
       for (let h = 0; h < 360; h += 45) {
         const [x, y] = toScreen(ext, h);
         ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x, y); ctx.stroke();
@@ -225,7 +267,7 @@
       if (app.doc.lightType === 'spot') {
         const cone = app.doc.cone;
         const ring = (deg, dash, name, turn) => {
-          const r = (deg / ext) * R;
+          const r = radiusOf(deg);
           ctx.save();
           ctx.setLineDash(dash.map((n) => n * dpr));
           ctx.strokeStyle = LABEL;
@@ -234,13 +276,16 @@
           coneLabels.push([`${name} ${+deg.toFixed(1)}°`, cx + r * Math.cos(turn), cy + r * Math.sin(turn)]);
         };
         if (cone.outer < ext) {
-          ctx.save();
-          ctx.fillStyle = 'rgba(8,8,9,0.72)';
-          ctx.beginPath();
-          ctx.arc(cx, cy, R, 0, Math.PI * 2);
-          ctx.arc(cx, cy, (cone.outer / ext) * R, 0, Math.PI * 2, true);
-          ctx.fill();
-          ctx.restore();
+          // The mask already has the cone baked in when Apply cone is on, so only the profile map shades it.
+          if (!flat) {
+            ctx.save();
+            ctx.fillStyle = 'rgba(8,8,9,0.72)';
+            ctx.beginPath();
+            ctx.arc(cx, cy, R, 0, Math.PI * 2);
+            ctx.arc(cx, cy, (cone.outer / ext) * R, 0, Math.PI * 2, true);
+            ctx.fill();
+            ctx.restore();
+          }
           ring(cone.outer, [4, 4], 'Outer cone', -Math.PI / 3);
         }
         if (cone.inner > 0 && cone.inner < ext) ring(cone.inner, [1, 3], 'Inner cone', Math.PI / 3);
@@ -252,13 +297,39 @@
         ctx.fillText(s, cx - r * Math.cos(a) + (h === 0 ? 2 * dpr : h === 180 ? -2 * dpr : 0), cy + r * Math.sin(a));
       }
       ctx.textAlign = 'left';
-      ctx.fillText(`${ext}°`, cx + 3 * dpr, cy - R + 8 * dpr);
+      ctx.fillText(`${+(+ext).toFixed(1)}°`, cx + 3 * dpr, cy - R + 8 * dpr);
 
-      // Slice plane through the centre.
-      const b = app.view.bearing;
+      // The outlines a shell is built from, so the mesh can be judged against the mask.
+      if (flat && app.built && app.doc.lc.shell.on) {
+        ctx.save();
+        ctx.strokeStyle = COOL;
+        ctx.lineWidth = 1.25 * dpr;
+        for (const loop of app.built.loops) {
+          if (loop.hole && !app.doc.lc.shell.holes) continue;
+          ctx.setLineDash(loop.hole ? [3 * dpr, 3 * dpr] : []);
+          ctx.beginPath();
+          loop.pts.forEach(([x, y], i) => { if (i) ctx.lineTo(cx + x * R, cy - y * R); else ctx.moveTo(cx + x * R, cy - y * R); });
+          ctx.closePath();
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Slice plane through the centre. In Light cone mode it is the first card, and the rest follow it.
+      const b = bearingNow();
+      if (flat && app.doc.lc.cards.on) {
+        const count = Math.max(1, Math.min(8, Math.round(app.doc.lc.cards.count)));
+        ctx.save();
+        ctx.strokeStyle = WARM; ctx.globalAlpha = 0.45; ctx.setLineDash([2 * dpr, 4 * dpr]);
+        for (let c = 1; c < count; c++) {
+          const [ax, ay] = toScreen(ext, b + (c * 180) / count), [bx, by] = toScreen(ext, b + (c * 180) / count + 180);
+          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+        }
+        ctx.restore();
+      }
       const [x0, y0] = toScreen(ext, b), [x1, y1] = toScreen(ext, b + 180);
       const [x2, y2] = toScreen(ext, b + 90), [x3, y3] = toScreen(ext, b + 270);
-      if (app.view.showPerp) {
+      if (app.view.showPerp && !flat) {
         ctx.strokeStyle = COOL; ctx.setLineDash([3 * dpr, 4 * dpr]);
         ctx.beginPath(); ctx.moveTo(x2, y2); ctx.lineTo(x3, y3); ctx.stroke();
         ctx.setLineDash([]);
@@ -280,8 +351,8 @@
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(text, tx, ty);
       };
-      tag('Slice', x0, y0, WARM);
-      if (app.view.showPerp) tag('Across', x2, y2, COOL);
+      tag(flat ? 'Card' : 'Slice', x0, y0, WARM);
+      if (app.view.showPerp && !flat) tag('Across', x2, y2, COOL);
       for (const [text, lx, ly] of coneLabels) {
         const w = ctx.measureText(text).width + 8 * dpr, h = 15 * dpr;
         ctx.fillStyle = 'rgba(9,9,10,0.82)';
@@ -306,6 +377,25 @@
       }
     }
 
+    // The opening mask, shaded like the map and scaled into the square.
+    function drawMask(mode) {
+      ctx.clearRect(0, 0, W, H);
+      const mask = app.mask;
+      if (!mask) return;
+      if (mask.M !== maskShaded || mode !== maskKey) {
+        maskShaded = mask.M; maskKey = mode;
+        if (!maskCanvas) maskCanvas = document.createElement('canvas');
+        maskCanvas.width = maskCanvas.height = mask.size;
+        const mctx = maskCanvas.getContext('2d');
+        const out = mctx.createImageData(mask.size, mask.size), d = new Uint32Array(out.data.buffer), table = app.mapTable(mode, shade);
+        for (let i = 0; i < d.length; i++) d[i] = table[Math.min(65535, (mask.M[i] * 65535) | 0)] | 0xff000000;
+        mctx.putImageData(out, 0, 0);
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(maskCanvas, cx - R, cy - R, 2 * R, 2 * R);
+    }
+
     const pos = (e) => {
       const r = canvas.getBoundingClientRect(), s = canvas.width / r.width;
       return [(e.clientX - r.left) * s, (e.clientY - r.top) * s];
@@ -318,7 +408,7 @@
       // The slice only moves from its own handles, so a stray click on the map can't rotate it.
       drag = null;
       if (!app.view.bearingLock) {
-        const [ax, ay] = toScreen(ext, app.view.bearing), [bx, by] = toScreen(ext, app.view.bearing + 180);
+        const [ax, ay] = toScreen(ext, bearingNow()), [bx, by] = toScreen(ext, bearingNow() + 180);
         if (near(ax, ay)) drag = 'bearing';
         else if (near(bx, by)) drag = 'bearing-opposite';
       }
@@ -332,10 +422,11 @@
     function move(e) {
       const [x, y] = pos(e);
       const [v, h] = fromScreen(x, y);
-      app.setMapReadout(v <= ext ? v : null, h);
+      const within = flat ? Math.abs(x - cx) <= R && Math.abs(y - cy) <= R : v <= ext;
+      app.setMapReadout(within ? v : null, h, flat ? [(x - cx) / R, (cy - y) / R] : null);
       if (!drag) return;
       const l = app.activeLayer();
-      const vc = Math.min(v, ext);
+      const vc = flat ? Math.min(v, 89) : Math.min(v, ext);
       if (drag === 'bearing') { app.dragBearing(h, e.shiftKey); return; }
       if (drag === 'bearing-opposite') { app.dragBearing(h + 180, e.shiftKey); return; }
       const round = (n) => Math.round(n * 10) / 10;
@@ -343,6 +434,7 @@
       centred = (drag === 'aim' || drag === 'edge') && !e.shiftKey && Math.hypot(x - cx, y - cy) < CENTRE_SNAP * (window.devicePixelRatio || 1);
       if (drag === 'aim') { l.aimV = centred ? 0 : round(vc); l.aimH = centred ? 0 : round(h); }
       if (drag === 'radius') l.radius = round(P.gridToLayer(l, vc, h)[0]);
+      if (drag === 'size') l.size = Math.max(0.5, Math.min(85, round(P.gridToLayer(l, vc, h)[0])));
       if (drag === 'outer') l.outer = round(P.gridToLayer(l, vc, h)[0]);
       if (drag === 'rectWidth' || drag === 'rectHeight') {
         const [x, y] = P.layerToRect(l, ...P.gridToLayer(l, vc, h));
@@ -357,12 +449,133 @@
 
     canvas.addEventListener('pointermove', move);
     canvas.addEventListener('pointerup', () => {
-      if (drag && !drag.startsWith('bearing')) app.commit();
+      // The slice is a view setting. A card's bearing is part of the cone, so it is an undo step.
+      if (drag && (!drag.startsWith('bearing') || coneMode())) app.commit();
       drag = null;
       if (centred) { centred = false; app.requestDraw(); }
     });
     canvas.addEventListener('pointerleave', () => app.setMapReadout(null));
-    return { draw, invalidate() { img = null; traceKey = ''; } };
+    return { draw, invalidate() { img = null; traceKey = ''; maskShaded = null; } };
+  };
+
+  // The light cone from the side, opening on the left, with its brightness along the length drawn
+  // over it. The white curve is the falloff being edited. The warm one is what comes out once the
+  // beam's spreading has dimmed it.
+  P.Length = function (canvas, app) {
+    const ctx = canvas.getContext('2d');
+    let W = 0, H = 0, dpr = 1, drag = -1, shown = null, beam = null;
+    const pad = () => ({ l: 44 * dpr, r: 14 * dpr, t: 12 * dpr, b: 22 * dpr });
+    const xOf = (a) => { const p = pad(); return p.l + a * (W - p.l - p.r); };
+    const yOf = (v) => { const p = pad(); return p.t + (1 - Math.min(v, 1.05) / 1.05) * (H - p.t - p.b); };
+    const fromX = (x) => { const p = pad(); return Math.max(0, Math.min(1, (x - p.l) / (W - p.l - p.r))); };
+    const fromY = (y) => { const p = pad(); return Math.max(0, Math.min(1, (1 - (y - p.t) / (H - p.t - p.b)) * 1.05)); };
+    const points = () => app.doc.lc.falloff;
+
+    function draw() {
+      fit(canvas);
+      dpr = window.devicePixelRatio || 1; W = canvas.width; H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
+      if (!app.built) return;
+      const p = pad(), lc = app.doc.lc, shape = app.built.shape;
+      const side = app.side;
+      if (side) {
+        if (side.tex !== shown) {
+          // Turned a quarter, so the card's top, where the opening is, lands on the left.
+          shown = side.tex;
+          if (!beam) beam = document.createElement('canvas');
+          beam.width = side.h; beam.height = side.cw;
+          const bctx = beam.getContext('2d');
+          const out = bctx.createImageData(side.h, side.cw), d = out.data;
+          for (let y = 0, o = 0; y < side.cw; y++) {
+            for (let x = 0; x < side.h; x++, o += 4) {
+              d[o] = d[o + 1] = d[o + 2] = Math.pow(Math.min(1, side.tex[y + x * side.w]), 1 / 2.2) * 255;
+              d[o + 3] = 255;
+            }
+          }
+          bctx.putImageData(out, 0, 0);
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(beam, p.l, p.t, W - p.l - p.r, H - p.t - p.b);
+      }
+      ctx.font = FONT.replace('11px', 11 * dpr + 'px');
+      ctx.lineWidth = dpr; ctx.strokeStyle = GRID; ctx.fillStyle = LABEL;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      const step = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find((n) => shape.L / n <= 12) || 2000;
+      for (let cm = 0; cm <= shape.L + 1e-6; cm += step) {
+        const x = xOf(cm / shape.L);
+        ctx.beginPath(); ctx.moveTo(x, p.t); ctx.lineTo(x, H - p.b); ctx.stroke();
+        ctx.fillText(`${cm} cm`, x, H - p.b + 5 * dpr);
+      }
+      ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+        const y = yOf(t);
+        ctx.beginPath(); ctx.moveTo(p.l, y); ctx.lineTo(W - p.r, y); ctx.stroke();
+        ctx.fillText(`${t * 100}%`, p.l - 6 * dpr, y);
+      }
+      const I = app.built.I;
+      ctx.strokeStyle = WARM; ctx.lineWidth = 1.75 * dpr;
+      ctx.beginPath();
+      for (let i = 0; i <= 256; i++) { const x = xOf(i / 256), y = yOf(I[i]); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+      ctx.stroke();
+      const pts = points();
+      const T = P.curveTable(pts.map((q) => ({ a: q.a * 180, v: q.v, s: q.s || 0 })), false);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = dpr;
+      ctx.beginPath();
+      for (let i = 0; i <= 512; i++) { const x = xOf(i / 512), y = yOf(Math.min(1, T[Math.round((i / 512) * 1800)])); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+      ctx.stroke();
+      pts.forEach((q, i) => {
+        ctx.fillStyle = i === drag ? WARM : '#fff'; ctx.strokeStyle = '#000';
+        ctx.beginPath(); ctx.arc(xOf(q.a), yOf(q.v), 4.5 * dpr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      });
+      ctx.fillStyle = LABEL; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      ctx.fillText('Opening', p.l + 5 * dpr, p.t + 3 * dpr);
+      ctx.textAlign = 'right';
+      ctx.fillText(lc.cards.on ? 'First card, as exported' : 'Side view', W - p.r - 5 * dpr, p.t + 3 * dpr);
+    }
+
+    const pos = (e) => {
+      const r = canvas.getBoundingClientRect(), s = canvas.width / r.width;
+      return [(e.clientX - r.left) * s, (e.clientY - r.top) * s];
+    };
+    const hit = (x, y) => points().findIndex((q) => Math.hypot(xOf(q.a) - x, yOf(q.v) - y) < 9 * dpr);
+    const round = (n) => Math.round(n * 1000) / 1000;
+
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('pointerdown', (e) => {
+      const [x, y] = pos(e), i = hit(x, y), pts = points();
+      if (i < 0) return;
+      // The two ends stay, so the curve always covers the whole length.
+      if (e.button === 2) {
+        if (i > 0 && i < pts.length - 1) { pts.splice(i, 1); app.changed(); app.commit(); }
+        return;
+      }
+      canvas.setPointerCapture(e.pointerId);
+      drag = i;
+      app.requestDraw();
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      const [x, y] = pos(e), pts = points();
+      canvas.style.cursor = hit(x, y) >= 0 ? 'grab' : 'crosshair';
+      if (drag < 0) return;
+      const q = pts[drag];
+      if (drag > 0 && drag < pts.length - 1) q.a = round(Math.max(pts[drag - 1].a + 0.005, Math.min(pts[drag + 1].a - 0.005, fromX(x))));
+      q.v = round(Math.min(1, fromY(y)));
+      app.changed(true);
+    });
+    const release = () => { if (drag >= 0) { drag = -1; app.commit(); app.requestDraw(); } };
+    canvas.addEventListener('pointerup', release);
+    canvas.addEventListener('pointercancel', release);
+    canvas.addEventListener('dblclick', (e) => {
+      const [x, y] = pos(e), pts = points();
+      if (hit(x, y) >= 0) return;
+      const a = round(fromX(x));
+      if (pts.some((q) => Math.abs(q.a - a) < 0.005)) return;
+      pts.push({ a, v: round(Math.min(1, fromY(y))), s: 0 });
+      pts.sort((m, n) => m.a - n.a);
+      app.changed();
+      app.commit();
+    });
+    return { draw };
   };
 
   P.Curve = function (canvas, app) {

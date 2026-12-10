@@ -31,6 +31,9 @@
     cutoff: () => mk('cutoff', 'Cutoff', { blend: 'multiply', bearing: 270, edge: 30, soft: 4 }),
     rect: () => mk('rect', 'Rectangle', { width: 30, height: 8, soft: 2, round: 0, skewX: 0, skewY: 0, fade: 0, fadeCurve: 1, fadeReverse: false }),
     blinds: () => mk('blinds', 'Blinds', { blend: 'multiply', period: 6, open: 0.5, soft: 0.6, phase: 0 }),
+    poly: () => mk('poly', 'Polygon', { sides: 6, radius: 18, star: 0, soft: 1 }),
+    vent: () => mk('vent', 'Vent', { count: 5, width: 20, slot: 1.5, gap: 3, round: 0.6, lean: 0, soft: 0.4 }),
+    grid: () => mk('grid', 'Perforation', { blend: 'multiply', pitch: 5, open: 0.6, soft: 0.3, shape: 'round', stagger: true }),
     repeat: () => mk('repeat', 'Repeat', { blend: 'multiply', count: 8, sharp: 0.1, inner: 5, outer: 60, fade: 4, phase: 0, mix: 0.5 }),
     curve: () => mk('curve', 'Free curve', { points: [{ a: 0, v: 1, s: 0 }, { a: 15, v: 0.8, s: 0 }, { a: 30, v: 0, s: 0.4 }, { a: 180, v: 0, s: 0 }] }),
     noise: () => mk('noise', 'Imperfection', { blend: 'multiply', scale: 6, contrast: 0.2, seed: 3 }),
@@ -43,7 +46,18 @@
     name, maker: '', symmetry: 'none', lightType: 'spot', cone: { inner: 0, outer: 88.9 },
     output: { mode: 'free', peak: 6000, flux: 800, count: 1, watts: 10, height: 220, ...extra.output },
     layers, ...extra.doc,
+    // Light cone settings ride along with every profile, so one file describes both.
+    lc: P.cone.defaults(),
   });
+  const merge = (into, from) => {
+    for (const [k, v] of Object.entries(from)) {
+      if (v && typeof v === 'object' && !Array.isArray(v)) merge(into[k], v); else into[k] = v;
+    }
+    return into;
+  };
+  // A profile that starts out as a light cone: the layers are its opening mask.
+  const coneDoc = (name, layers, lc, extra) => { const d = docBase(name, layers, extra); merge(d.lc, lc); return d; };
+  const SOFT_ENDS = [{ a: 0, v: 0, s: 0 }, { a: 0.05, v: 1, s: 0 }, { a: 0.6, v: 0.7, s: 0 }, { a: 1, v: 0, s: 0 }];
 
   const PRESETS = {
     flashlight: () => docBase('Flashlight', [
@@ -62,6 +76,38 @@
       mk('cutoff', 'Rear shield', { blend: 'multiply', bearing: 90, edge: 8, soft: 12 }),
     ], { output: { peak: 2500 } }),
     blank: () => docBase('Untitled', [sliders([1, 0.9, 0.7, 0.5, 0.3, 0.15, 0.05, 0.01, 0, 0])]),
+    'cone-spot': () => coneDoc('Spot cone', [
+      mk('beam', 'Beam', { blend: 'normal', radius: 16, soft: 12, taper: 0.35 }),
+      mk('beam', 'Hot core', { radius: 5, soft: 6, taper: 0.4, gain: 0.6 }),
+      mk('noise', 'Dust', { blend: 'multiply', scale: 3, contrast: 0.25, seed: 4 }),
+    ], { field: 26, start: 6, length: 320, shell: { on: true, threshold: 0.18 }, motion: { strength: 0.4 } }, { output: { peak: 4000 } }),
+    'cone-stage': () => coneDoc('Stage beam', [
+      mk('beam', 'Beam', { blend: 'normal', radius: 5, soft: 1.5, taper: 0.1 }),
+      mk('noise', 'Rays', { blend: 'multiply', scale: 1.2, contrast: 0.55, seed: 9 }),
+    ], { field: 8, start: 12, length: 900, dim: 0.3, depth: 0.35, intensity: 1.6, cards: { count: 3 }, shell: { on: true, threshold: 0.3 },
+      motion: { type: 'streak', strength: 0.6, a: { tileU: 2, tileV: 1, u: 0.02, v: -0.08 }, b: { tileU: 3, tileV: 1, u: -0.03, v: -0.05 } } }, { output: { peak: 60000 } }),
+    'cone-window': () => coneDoc('Window shaft', [
+      mk('rect', 'Window', { blend: 'normal', width: 22, height: 15, soft: 0.8, round: 0, skewX: 0, skewY: 0, fade: 0, fadeCurve: 1, fadeReverse: false }),
+      mk('rect', 'Mullion', { blend: 'subtract', gain: 2, width: 0.9, height: 16, soft: 0.5, round: 0, skewX: 0, skewY: 0, fade: 0, fadeCurve: 1, fadeReverse: false }),
+      mk('rect', 'Transom', { blend: 'subtract', gain: 2, width: 23, height: 0.9, soft: 0.5, round: 0, skewX: 0, skewY: 0, fade: 0, fadeCurve: 1, fadeReverse: false }),
+      mk('noise', 'Dirty glass', { blend: 'multiply', scale: 8, contrast: 0.2, seed: 2 }),
+    ], { field: 28, spreadMode: 'custom', width: 150, spread: 2, length: 420, dim: 0.2, intensity: 0.45, falloff: SOFT_ENDS,
+      shell: { on: true, threshold: 0.4, rings: 6 }, slices: { on: true, count: 20 },
+      motion: { type: 'dust', strength: 0.5, a: { tileU: 2, tileV: 2, u: 0.01, v: -0.01 }, b: { tileU: 3, tileV: 3, u: -0.008, v: -0.015 } } }),
+    'cone-vent': () => coneDoc('Vent slats', [
+      mk('vent', 'Vent', { blend: 'normal', count: 6, width: 22, slot: 1.4, gap: 2.6, round: 0.6, lean: 0, soft: 0.4 }),
+    ], { field: 28, spreadMode: 'custom', width: 70, spread: 5, length: 240, bearing: 90, intensity: 0.6, falloff: SOFT_ENDS,
+      cards: { count: 1 }, shell: { on: true, threshold: 0.4, rings: 6 }, slices: { on: true, count: 12 }, motion: { strength: 0.35 } }),
+    'cone-grate': () => coneDoc('Ceiling grate', [
+      mk('rect', 'Opening', { blend: 'normal', width: 20, height: 20, soft: 0.6, round: 0, skewX: 0, skewY: 0, fade: 0, fadeCurve: 1, fadeReverse: false }),
+      mk('grid', 'Grate', { blend: 'multiply', pitch: 5, open: 0.62, soft: 0.3, shape: 'square', stagger: false }),
+    ], { field: 26, spreadMode: 'custom', width: 90, spread: 4, length: 280, intensity: 0.6, falloff: SOFT_ENDS, slices: { on: true, count: 24 },
+      motion: { type: 'dust', strength: 0.45 } }),
+    'cone-fan': () => coneDoc('Fan guard', [
+      mk('beam', 'Opening', { blend: 'normal', radius: 18, soft: 1.5, taper: 0.15 }),
+      mk('repeat', 'Blades', { blend: 'multiply', count: 5, sharp: 0.2, inner: 0, outer: 60, fade: 4, phase: 0, mix: 0.92 }),
+      mk('beam', 'Hub', { blend: 'subtract', gain: 2, radius: 4, soft: 1, taper: 0 }),
+    ], { field: 24, start: 15, length: 300, shell: { on: true, threshold: 0.25 }, slices: { on: true, count: 16 }, motion: { strength: 0.35, spin: 12 } }),
   };
 
   const FREE_VIEW = { camX: -2.6, camY: 1.6, camZ: 0.7, camYaw: 0.72, camPitch: 0.1, lightX: 0, lightY: 2.2, lightZ: 3, lightPitch: -90, lightYaw: 0, lightRoll: 0 };
@@ -71,9 +117,13 @@
     comp: null,
     ref: null,
     showRef: false,
+    // Light cone state, rebuilt whenever the profile or its cone settings change.
+    mask: null, built: null, side: null, noise: null,
     view: {
+      // 'ies' authors the profile. 'cone' authors a light cone from the same layers.
+      mode: 'ies', play: true, coneSeen: false,
       active: null, sideTab: 'layer', bearing: 0, bearingSnap: 15, bearingLock: false, showPerp: false, applyCone: true, mapExtent: 90, mapDisplay: 'stops', curveScale: 'linear', sliderPlane: 'c0', selectedPoint: 0,
-      preview: { mode: 'first', gizmo: 'move', room: 'grey', shadows: true, sourceRadius: 0, material: 'matte', roughness: 0.3, haze: 0.03, ev: 4, fov: 80, yaw: 0, pitch: -0.06, eye: 1.7, offR: 0.18, offU: -0.2, throw: 2.2, roomW: 7, roomH: 3.2, roomD: 8, radius: 16, ambient: 0.4, kelvin: 6500, count: 1, spacing: 1.5, ...FREE_VIEW },
+      preview: { mode: 'first', gizmo: 'move', room: 'grey', shadows: true, sourceRadius: 0, material: 'matte', roughness: 0.3, haze: 0.03, ev: 4, fov: 80, yaw: 0, pitch: -0.06, eye: 1.7, offR: 0.18, offU: -0.2, throw: 2.2, roomW: 7, roomH: 3.2, roomD: 8, radius: 16, ambient: 0.4, kelvin: 6500, count: 1, spacing: 1.5, roomLight: true, ...FREE_VIEW },
       trace: null,
     },
     activeLayer() { return app.doc.layers.find((l) => l.id === app.view.active) || null; },
@@ -82,16 +132,34 @@
       return P.coneFactor(P.coneTerms(app.doc.cone), v);
     },
     sliderArray(l) { return app.view.sliderPlane === 'c90' && l.c90 ? l.c90 : l.c0; },
-    setBearing(h) { app.view.bearing = Math.round(((h % 360) + 360) % 360 * 10) / 10; $('bearing').value = app.view.bearing; app.requestDraw(); updateStats(); },
+    setBearing(h) {
+      const b = Math.round(((h % 360) + 360) % 360 * 10) / 10;
+      // In Light cone mode the same handles turn the cards, which changes what gets exported.
+      if (app.view.mode === 'cone') { app.doc.lc.bearing = b; $('bearing').value = b; app.changed(); return; }
+      app.view.bearing = b; $('bearing').value = b; app.requestDraw(); updateStats();
+    },
     dragBearing(h, free) {
       const step = free ? 0 : app.view.bearingSnap;
       app.setBearing(step ? Math.round(h / step) * step : h);
     },
     syncPreviewControls() { previewSyncs.forEach((f) => f()); },
     setGizmo(mode) { app.view.preview.gizmo = mode; renderPreviewControls(); app.requestDraw(); },
-    setMapReadout(v, h) {
+    // The preview says when it can't draw the cone as intended, once per reason.
+    coneProblem(text) {
+      if (!text || text === app.coneNote) return;
+      app.coneNote = text;
+      // Called while drawing, so the controls are rebuilt afterwards.
+      setTimeout(renderPreviewControls, 0);
+    },
+    setMapReadout(v, h, at) {
       const r = $('map-readout');
       if (v === null || v === undefined) { r.textContent = ''; return; }
+      if (app.view.mode === 'cone') {
+        if (!app.mask || !app.built || !at) { r.textContent = ''; return; }
+        const share = P.cone.sampleMask(app.mask.M, app.mask.size, at[0], at[1]), half = app.built.shape.W0 / 2;
+        r.innerHTML = `V <b>${v.toFixed(1)}°</b> H <b>${h.toFixed(1)}°</b> <b>${(share * 100).toFixed(1)}%</b> <b>${(at[0] * half).toFixed(1)}, ${(at[1] * half).toFixed(1)} cm</b> at the opening`;
+        return;
+      }
       const n = P.sample(app.comp.N, v, h) * app.coneAt(v);
       const cd = n * app.comp.peak, d = app.doc.output.height / 100;
       r.innerHTML = `V <b>${v.toFixed(1)}°</b> H <b>${h.toFixed(1)}°</b> <b>${(n * 100).toFixed(1)}%</b> <b>${fmt(cd)} cd</b> <b>${fmt(cd / (d * d))} lux</b> at ${+d.toFixed(2)} m`;
@@ -155,11 +223,11 @@
   }
 
   const undo = [], redo = [];
-  // An imported file's candela table never changes, so snapshots hold a key to it, not a copy.
+  // An imported file's candela table and a mask picture never change, so snapshots hold a key to them, not a copy.
   const blobs = new Map(), blobKeys = new WeakMap();
   let nextBlob = 1;
   const snapshot = () => JSON.stringify(app.doc, (k, v) => {
-    if (k !== 'data' || !v || !v.cd) return v;
+    if (k !== 'data' || !v || (!v.cd && !v.px)) return v;
     if (!blobKeys.has(v)) { blobKeys.set(v, 'b' + nextBlob++); blobs.set(blobKeys.get(v), v); }
     return { key: blobKeys.get(v) };
   });
@@ -167,7 +235,7 @@
 
   // Session storage. Everything here is optional: private windows and full disks just skip it.
   const STORE_DOC = 'penumbra.doc', STORE_VIEW = 'penumbra.view';
-  const VIEW_KEYS = ['applyCone', 'mapExtent', 'mapDisplay', 'curveScale', 'bearingSnap', 'showPerp'];
+  const VIEW_KEYS = ['applyCone', 'mapExtent', 'mapDisplay', 'curveScale', 'bearingSnap', 'showPerp', 'mode', 'play', 'coneSeen'];
   let saveTimer = 0;
   function saveSession() {
     clearTimeout(saveTimer);
@@ -206,7 +274,9 @@
     queueSave();
   }
   function restore(s) {
-    app.doc = JSON.parse(s, (k, v) => (k === 'data' && v && v.key && !v.cd ? blobs.get(v.key) : v));
+    app.doc = JSON.parse(s, (k, v) => (k === 'data' && v && v.key && !v.cd && !v.px ? blobs.get(v.key) : v));
+    app.doc.lc = P.cone.complete(app.doc.lc);
+    if (app.view.mode === 'cone') $('bearing').value = app.doc.lc.bearing;
     lastSnap = s;
     if (!app.activeLayer()) app.view.active = app.doc.layers[0].id;
     dirty = true;
@@ -221,16 +291,56 @@
   function doUndo() { if (undo.length) { redo.push(lastSnap); restore(undo.pop()); } }
   function doRedo() { if (redo.length) { undo.push(lastSnap); restore(redo.pop()); } }
 
+  // The mask, the meshes and their textures. Fast enough to run on every edit.
+  function buildCone() {
+    const C = P.cone, lc = app.doc.lc;
+    const spot = app.view.applyCone && app.doc.lightType === 'spot' ? app.doc.cone : null;
+    app.mask = P.compositeMask(app.doc, C.MASK, lc.field, spot);
+    app.mask.M = C.fadeEdges(app.mask.M, C.MASK, lc.edgeFade);
+    app.built = C.build(app.mask.M, C.MASK, lc);
+    // The Length chart shows the first card. With cards off it still needs a side view to draw.
+    app.side = app.built.bake || C.bakeCards(app.mask.M, C.MASK, { ...lc, cards: { on: true, count: 1, perCard: true, trim: true, texW: 256, texH: 512 } }, app.built.I);
+    const m = lc.motion, key = `${m.type}:${m.seed}:${m.size}`;
+    if (!app.noise || app.noise.key !== key) app.noise = { key, size: m.size, tex: C.noise(m.type, m.size, m.seed) };
+  }
+
+  // Panning noise and flicker need a redraw every frame, but only of the preview.
+  let animRaf = 0;
+  const animating = () => {
+    const m = app.doc.lc.motion;
+    return app.view.mode === 'cone' && app.view.play && m.on && (m.strength > 0 || m.flicker > 0 || m.spin !== 0) && app.view.preview.mode !== 'side' && document.visibilityState === 'visible';
+  };
+  function animate() {
+    animRaf = 0;
+    if (!preview || !animating()) return;
+    if (!raf && !dirty) preview.draw();
+    animRaf = requestAnimationFrame(animate);
+  }
+
   function frame() {
     raf = 0;
-    if (dirty) { app.comp = P.composite(app.doc); dirty = false; updateStats(); updateThumb(); updateSliderReadouts(); }
+    const cone = app.view.mode === 'cone';
+    if (dirty) {
+      app.comp = P.composite(app.doc);
+      if (cone) buildCone();
+      dirty = false; updateStats(); updateThumb(); updateSliderReadouts();
+    }
     map.draw();
-    curve.draw();
+    if (cone) length.draw(); else curve.draw();
     if (preview) preview.draw();
+    if (!animRaf && animating()) animRaf = requestAnimationFrame(animate);
   }
 
   function updateStats() {
     if (!app.comp) return;
+    if (app.view.mode === 'cone') {
+      const b = app.built;
+      if (!b) return;
+      const s = b.shape, card = b.bake ? ` Card <b>${b.bake.w} × ${b.bake.h}</b>` : '';
+      $('stats').innerHTML = `Length <b>${fmt(s.L)} cm</b> Width <b>${fmt(s.W0)} to ${fmt(s.WL)} cm</b> Triangles <b>${b.tris}</b>${card}`;
+      $('stats').title = 'What Export cone writes.';
+      return;
+    }
     const b = app.view.bearing, c = app.comp;
     const beam = P.spread(c.N, b, 0.5), field = P.spread(c.N, b, 0.1);
     const use = app.doc.lightType === 'spot' ? ' on spot cone' : '';
@@ -285,7 +395,7 @@
   }
 
   const BLEND = { normal: 'Normal', add: 'Add', screen: 'Screen', max: 'Max', multiply: 'Multiply', subtract: 'Subtract' };
-  const TYPE_LABEL = { sliders: 'Sliders', imported: 'Imported', beam: 'Beam', ring: 'Ring', cutoff: 'Cutoff', rect: 'Rectangle', blinds: 'Blinds', repeat: 'Repeat', curve: 'Curve', noise: 'Imperfection', tonecurve: 'Curves', levels: 'Levels', contrast: 'Contrast' };
+  const TYPE_LABEL = { sliders: 'Sliders', imported: 'Imported', beam: 'Beam', ring: 'Ring', cutoff: 'Cutoff', rect: 'Rectangle', blinds: 'Blinds', poly: 'Polygon', vent: 'Vent', grid: 'Perforation', image: 'Mask image', repeat: 'Repeat', curve: 'Curve', noise: 'Imperfection', tonecurve: 'Curves', levels: 'Levels', contrast: 'Contrast' };
 
   function renderLayers() {
     const list = $('layer-list');
@@ -413,12 +523,13 @@
   }
 
   // A labelled slider with a typed value. Range edits go live; commit happens on release.
-  function row(parent, label, obj, key, min, max, step, onInput) {
+  // soft is for settings that change how the result is drawn but not what gets built.
+  function row(parent, label, obj, key, min, max, step, onInput, soft) {
     const scale = 1;
     const range = el('input', { type: 'range', min, max, step, 'aria-label': label });
     const num = el('input', { type: 'number', class: 'num', min, max, step: 'any', 'aria-label': label + ' value' });
     const sync = () => { const v = obj[key] * scale; range.value = v; if (document.activeElement !== num) num.value = +(+v).toFixed(3); };
-    const set = (v) => { obj[key] = v; if (onInput) onInput(v); app.changed(); };
+    const set = (v) => { obj[key] = v; if (onInput) onInput(v); if (soft) app.requestDraw(); else app.changed(); };
     range.addEventListener('input', () => { set(+range.value); num.value = +(+range.value).toFixed(3); });
     range.addEventListener('change', () => app.commit());
     num.addEventListener('input', () => { if (num.value !== '' && Number.isFinite(+num.value)) { set(+num.value); range.value = num.value; } });
@@ -544,6 +655,10 @@
     rect: [['Half width', 'width', 0.5, 85, 0.1], ['Half height', 'height', 0.5, 85, 0.1], ['Softness', 'soft', 0, 30, 0.1], ['Corner round', 'round', 0, 1, 0.01],
       ['Skew X', 'skewX', -60, 60, 0.5], ['Skew Y', 'skewY', -60, 60, 0.5], ['Fade (°)', 'fade', 0, 60, 0.1], ['Fade curve', 'fadeCurve', 0.2, 5, 0.01]],
     blinds: [['Spacing', 'period', 0.5, 45, 0.1], ['Open', 'open', 0, 1, 0.01], ['Softness', 'soft', 0, 10, 0.05], ['Phase', 'phase', 0, 1, 0.01]],
+    poly: [['Sides', 'sides', 3, 12, 1], ['Corner angle', 'radius', 0.5, 85, 0.1], ['Star', 'star', 0, 0.95, 0.01], ['Softness', 'soft', 0, 30, 0.1]],
+    vent: [['Slots', 'count', 1, 24, 1], ['Half width', 'width', 0.5, 85, 0.1], ['Slot half height', 'slot', 0.1, 20, 0.05], ['Gap', 'gap', 0, 30, 0.05], ['Corner round', 'round', 0, 1, 0.01], ['Lean', 'lean', -60, 60, 0.5], ['Softness', 'soft', 0, 10, 0.05]],
+    grid: [['Spacing', 'pitch', 0.5, 45, 0.1], ['Open', 'open', 0.02, 1, 0.01], ['Softness', 'soft', 0, 10, 0.05]],
+    image: [['Half width', 'size', 0.5, 85, 0.1], ['Blur', 'blur', 0, 40, 1]],
     repeat: [['Count', 'count', 1, 48, 1], ['Sharpness', 'sharp', 0, 1, 0.01], ['Inner', 'inner', 0, 180, 0.5], ['Outer', 'outer', 0, 180, 0.5], ['Outer fade', 'fade', 0, 40, 0.5], ['Phase', 'phase', 0, 360, 0.5]],
     noise: [['Scale', 'scale', 0.5, 45, 0.1], ['Contrast', 'contrast', 0, 1, 0.01], ['Seed', 'seed', 1, 999, 1]],
     levels: [['In black', 'inBlack', 0, 1, 0.005], ['In white', 'inWhite', 0, 1, 0.005], ['Gamma', 'gamma', 0.1, 5, 0.01], ['Out black', 'outBlack', 0, 1, 0.005], ['Out white', 'outWhite', 0, 1, 0.005]],
@@ -669,6 +784,11 @@
       renderOutput(box);
       return;
     }
+    if (CONE_TABS[app.view.sideTab]) {
+      $('inspector-title').textContent = '';
+      CONE_TABS[app.view.sideTab](box);
+      return;
+    }
     const l = app.activeLayer();
     if (!l) return;
     $('inspector-title').textContent = l.name;
@@ -687,6 +807,16 @@
     if (l.type === 'curve') renderCurve(box, l);
     if (l.type === 'imported') box.append(el('p', { class: 'hint' }, `${l.data.h.length} horizontal and ${l.data.v.length} vertical angles, from ${l.source || 'an IES file'}. Add layers above it to rework it non-destructively.`));
     for (const [label, key, a, b, c] of FIELDS[l.type] || []) row(box, label, l, key, a, b, c);
+    if (l.type === 'image') {
+      checkRow(box, 'Flip left to right', !!l.flip, (v) => { l.flip = v; app.changed(); app.commit(); });
+      box.append(el('p', { class: 'hint' }, `${l.source || 'A picture'}, ${l.data.w} × ${l.data.h}. White lets light through and black blocks it. Half width is the angle from its middle to its side edge. Use Levels above it to harden or shift its edge.`));
+    }
+    if (l.type === 'grid') {
+      selectRow(box, 'Holes', l.shape || 'round', { round: 'Round', square: 'Square', diamond: 'Diamond' }, (v) => { l.shape = v; app.changed(); app.commit(); });
+      checkRow(box, 'Stagger every other row', !!l.stagger, (v) => { l.stagger = v; app.changed(); app.commit(); });
+    }
+    if (l.type === 'poly') box.append(el('p', { class: 'hint' }, 'Corner angle is how far off axis the corners sit. Star pulls the middle of each side inward.'));
+    if (l.type === 'vent') box.append(el('p', { class: 'hint' }, 'A bank of slots stacked across the layer. Lean slides each slot into a parallelogram. Roll turns the whole bank.'));
     if (l.type === 'rect') {
       checkRow(box, 'Fade the other way: bright edges, darker middle', !!l.fadeReverse, (v) => { l.fadeReverse = v; app.changed(); app.commit(); });
       box.append(el('p', { class: 'hint' }, 'Fade eases the light in from the edges over that many degrees, rounding off into the corners. Fade curve shapes it: below 1 rises fast, above 1 holds back longer.'));
@@ -713,6 +843,171 @@
       row(box, 'Squash', l, 'squash', 0.1, 3, 0.01);
     }
   }
+
+  const FALLOFFS = {
+    'Ease out': [{ a: 0, v: 0, s: 0 }, { a: 0.04, v: 1, s: 0 }, { a: 0.55, v: 0.42, s: 0 }, { a: 1, v: 0, s: 0 }],
+    'Soft ends': SOFT_ENDS,
+    Linear: [{ a: 0, v: 1, s: 0 }, { a: 1, v: 0, s: 0 }],
+    'Hot start': [{ a: 0, v: 1, s: 0 }, { a: 0.15, v: 0.35, s: 0 }, { a: 0.5, v: 0.12, s: 0 }, { a: 1, v: 0, s: 0 }],
+    Hold: [{ a: 0, v: 0, s: 0 }, { a: 0.03, v: 1, s: 0 }, { a: 0.75, v: 0.9, s: 0 }, { a: 1, v: 0, s: 0 }],
+  };
+  const sub = (box, text) => box.append(el('h3', { class: 'subhead' }, text));
+  const hint = (box, text) => box.append(el('p', { class: 'hint' }, text));
+  // A setting whose change alters which other settings show.
+  const rebuilt = () => { app.changed(); app.commit(); renderInspector(); };
+
+  function renderBeam(box) {
+    const lc = app.doc.lc, C = P.cone;
+    sub(box, 'Shape');
+    selectRow(box, 'Spread', lc.spreadMode, { profile: 'Match the profile', custom: 'Custom' }, (v) => {
+      // Carries the current outline across, so switching doesn't jump.
+      const s = C.shape(lc);
+      if (v === 'custom') { lc.width = +s.W0.toFixed(1); lc.spread = +((Math.atan(s.tanS) * 180) / Math.PI).toFixed(1); }
+      lc.spreadMode = v;
+      rebuilt();
+    });
+    row(box, 'Field (°)', lc, 'field', 3, 80, 0.5);
+    if (lc.spreadMode === 'custom') {
+      row(box, 'Width (cm)', lc, 'width', 1, 1000, 1);
+      row(box, 'Spread (°)', lc, 'spread', 0, 60, 0.1);
+    } else {
+      row(box, 'Start (cm)', lc, 'start', 0.5, 200, 0.5);
+    }
+    row(box, 'Length (cm)', lc, 'length', 10, 2000, 1);
+    const size = el('p', { class: 'stat' });
+    const showSize = () => { const s = C.shape(lc); size.innerHTML = `Opening <b>${fmt(s.W0)} cm</b> wide, far end <b>${fmt(s.WL)} cm</b>.`; };
+    showSize(); syncs.push(showSize);
+    box.append(size);
+    hint(box, lc.spreadMode === 'custom'
+      ? 'Field sets how much of the light the mask square covers. Width is that square at the opening, and Spread is how fast it grows. Zero spread is a parallel shaft, like sun through a window.'
+      : 'The cone leaves the light at the angles the profile has, so it matches the light it sits on. Field is the angle at the mask\'s edge, and Start is how far from the light the cone begins.');
+
+    sub(box, 'Brightness');
+    row(box, 'Dimming', lc, 'dim', 0, 1, 0.01);
+    row(box, 'Look-through', lc, 'depth', 0, 1, 0.01);
+    box.append(el('div', { class: 'btn-row' }, ...Object.entries(FALLOFFS).map(([name, pts]) => el('button', { type: 'button', onclick: () => {
+      lc.falloff = pts.map((q) => ({ ...q }));
+      app.changed(); app.commit();
+    } }, name))));
+    hint(box, 'The buttons set the falloff along the length, which you can also drag on the Length chart. Dimming is how much a widening beam thins out: 1 is what real haze does. Look-through is how much of the beam a card sees through: 1 is the whole beam, 0 only the slice down its middle, which keeps streaks crisp.');
+
+    sub(box, 'Material');
+    row(box, 'Intensity', lc, 'intensity', 0, 8, 0.01, null, true);
+    row(box, 'Facing fade', lc, 'facing', 0, 8, 0.05, null, true);
+    row(box, 'Depth fade', lc, 'depthFade', 0, 200, 1, null, true);
+    row(box, 'Camera fade', lc, 'nearFade', 0, 400, 1, null, true);
+    hint(box, 'These go into the material recipe and drive the preview. Facing fade hides surfaces seen edge on. Depth fade softens where the cone meets the room, and Camera fade lets the camera pass through it. Both are in centimetres.');
+    row(box, 'View fade (°)', lc, 'viewFade', 0, 89, 0.5, null, true);
+    row(box, 'View softness (°)', lc, 'viewSoft', 0, 90, 0.5, null, true);
+    hint(box, 'Looking along the beam, from behind the light or up into it, cards and shell stack into a bright blob. They are gone within View fade of the beam\'s axis and come back over View softness past it. Slices are left alone, since they carry the look from there.');
+    row(box, 'Edge fade', lc, 'edgeFade', 0, 1, 0.01);
+    hint(box, 'Rounds the opening and fades it toward its rim, as a share of the radius, so the cone has no hard outline down its sides. It goes into the textures. 0 turns it off.');
+  }
+
+  function renderMotion(box) {
+    const m = app.doc.lc.motion;
+    checkRow(box, 'Play in the preview', app.view.play, (v) => { app.view.play = v; renderPreviewControls(); app.requestDraw(); });
+    checkRow(box, 'Panning noise and flicker', m.on, (v) => { m.on = v; rebuilt(); });
+    if (!m.on) { hint(box, 'The cone is still. Turn this on to pan a tiling texture across it and to make it waver.'); return; }
+    selectRow(box, 'Texture', m.type, { cloud: 'Cloud', streak: 'Streaks along the beam', dust: 'Dust specks' }, (v) => { m.type = v; rebuilt(); });
+    const thumb = el('canvas', { class: 'noise-thumb', 'aria-hidden': 'true' });
+    box.append(thumb);
+    const paint = () => {
+      const n = app.noise;
+      if (!n || thumb.dataset.key === n.key) return;
+      thumb.dataset.key = n.key;
+      thumb.width = n.size * 2; thumb.height = n.size / 2;
+      const ctx = thumb.getContext('2d'), img = ctx.createImageData(thumb.width, thumb.height);
+      for (let y = 0, o = 0; y < thumb.height; y++) for (let x = 0; x < thumb.width; x++, o += 4) {
+        img.data[o] = img.data[o + 1] = img.data[o + 2] = Math.pow(n.tex[(x % n.size) + y * n.size], 1 / 2.2) * 255;
+        img.data[o + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+    };
+    paint(); syncs.push(paint); sliderReadouts.push(paint);
+    row(box, 'Seed', m, 'seed', 1, 99, 1);
+    selectRow(box, 'Size', String(m.size), { 128: '128 × 128', 256: '256 × 256', 512: '512 × 512' }, (v) => { m.size = +v; rebuilt(); });
+    row(box, 'Strength', m, 'strength', 0, 1, 0.01, null, true);
+    for (const [key, name] of [['a', 'Layer A'], ['b', 'Layer B']]) {
+      sub(box, name);
+      row(box, 'Tile across', m[key], 'tileU', 1, 8, 1, null, true);
+      row(box, 'Tile along', m[key], 'tileV', 0.25, 8, 0.25, null, true);
+      row(box, 'Drift across', m[key], 'u', -0.5, 0.5, 0.005, null, true);
+      row(box, 'Drift along', m[key], 'v', -0.5, 0.5, 0.005, null, true);
+    }
+    sub(box, 'Flicker');
+    row(box, 'Amount', m, 'flicker', 0, 1, 0.01, null, true);
+    row(box, 'Speed', m, 'flickerSpeed', 0.5, 40, 0.5, null, true);
+    sub(box, 'Spin');
+    row(box, 'Turns a minute', m, 'spin', -120, 120, 0.5, null, true);
+    hint(box, 'Turns the whole light about its beam: fan blades, a rotating beacon, a gobo wheel. The profile turns too, so the pattern on the floor follows the cone.');
+    hint(box, 'The two layers read the same texture at different sizes and speeds, and multiply. That breaks up the repeat, so it reads as drifting haze. Drift is in tiles per second, and a negative Drift along moves away from the light. Keep Tile across whole so a shell has no seam.');
+  }
+
+  function renderBuild(box) {
+    const lc = app.doc.lc;
+    sub(box, 'Cards');
+    checkRow(box, 'Flat cards through the beam', lc.cards.on, (v) => { lc.cards.on = v; rebuilt(); });
+    if (lc.cards.on) {
+      row(box, 'Cards', lc.cards, 'count', 1, 8, 1);
+      row(box, 'Gain', lc.cards, 'gain', 0, 4, 0.01);
+      checkRow(box, 'With one card, turn it to face the camera', lc.cards.billboard, (v) => { lc.cards.billboard = v; app.requestDraw(); app.commit(); });
+      checkRow(box, 'Each card shows its own side of the beam', lc.cards.perCard, (v) => { lc.cards.perCard = v; app.changed(); app.commit(); });
+      checkRow(box, 'Trim cards to the beam', lc.cards.trim, (v) => { lc.cards.trim = v; app.changed(); app.commit(); });
+      selectRow(box, 'Texture', `${lc.cards.texW}x${lc.cards.texH}`, { '256x512': '256 × 512', '512x512': '512 × 512', '512x1024': '512 × 1024', '1024x1024': '1024 × 1024', '1024x2048': '1024 × 2048', '2048x2048': '2048 × 2048' }, (v) => {
+        [lc.cards.texW, lc.cards.texH] = v.split('x').map(Number);
+        app.changed(); app.commit();
+      });
+      hint(box, 'Turn the cards with the Card handles on the mask. With one projection per card, the texture holds them side by side, so an uneven beam reads right from every side.');
+    }
+    sub(box, 'Shell');
+    checkRow(box, 'A skin around the mask\'s outline', lc.shell.on, (v) => { lc.shell.on = v; rebuilt(); });
+    if (lc.shell.on) {
+      row(box, 'Gain', lc.shell, 'gain', 0, 4, 0.01);
+      row(box, 'Outline at', lc.shell, 'threshold', 0.02, 0.95, 0.01);
+      row(box, 'Merge', lc.shell, 'merge', 0, 1, 0.01);
+      row(box, 'Detail', lc.shell, 'detail', 0, 1, 0.01);
+      row(box, 'Rings', lc.shell, 'rings', 1, 32, 1);
+      checkRow(box, 'Walls inside holes too', lc.shell.holes, (v) => { lc.shell.holes = v; app.changed(); app.commit(); });
+      const loops = el('p', { class: 'stat' });
+      const count = () => {
+        const all = app.built ? app.built.loops : [];
+        const used = all.filter((l) => lc.shell.holes || !l.hole).length;
+        loops.innerHTML = `<b>${used}</b> ${used === 1 ? 'outline' : 'outlines'}, drawn in blue on the mask.${all.length >= 48 ? ' That is the most a shell takes: raise Merge or use slices.' : ''}`;
+      };
+      count(); syncs.push(count); sliderReadouts.push(count);
+      box.append(loops);
+      hint(box, 'Outline at is the brightness the skin follows, as a share of the peak. At zero merge, every opening in the mask gets its own shaft. Raise Merge to wrap neighbours in one skin.');
+    }
+    sub(box, 'Slices');
+    checkRow(box, 'Planes across the beam', lc.slices.on, (v) => { lc.slices.on = v; rebuilt(); });
+    if (lc.slices.on) {
+      row(box, 'Slices', lc.slices, 'count', 2, 64, 1);
+      row(box, 'Gain', lc.slices, 'gain', 0, 4, 0.01);
+      hint(box, 'Each slice shows the mask. They carry the look when the camera looks along the beam, where cards and a shell are edge on.');
+    }
+    sub(box, 'Files');
+    selectRow(box, 'Beam points', lc.export.axis, { down: 'Down (−Y in glTF)', forward: 'Along +Z', x: 'Along +X' }, (v) => { lc.export.axis = v; app.commit(); });
+    selectRow(box, 'Textures', String(lc.export.bits), { 8: '8-bit, display gamma', 16: '16-bit, linear' }, (v) => { lc.export.bits = +v; app.commit(); });
+    checkRow(box, 'Mirror left to right', lc.export.mirror, (v) => { lc.export.mirror = v; app.commit(); });
+    checkRow(box, 'Put the textures inside the .glb as well', lc.export.embed, (v) => { lc.export.embed = v; app.commit(); });
+    const stat = el('p', { class: 'stat' });
+    const tally = () => {
+      const b = app.built;
+      if (!b) return;
+      stat.innerHTML = b.parts.length ? `<b>${b.tris}</b> triangles and <b>${b.verts}</b> vertices in ${b.parts.length} ${b.parts.length === 1 ? 'mesh' : 'meshes'}.` : 'Nothing is turned on, so there is no mesh to export.';
+    };
+    tally(); syncs.push(tally); sliderReadouts.push(tally);
+    box.append(stat);
+    const one = (label, kind, title) => el('button', { type: 'button', title, onclick: () => exportCone(kind) }, label);
+    box.append(el('div', { class: 'btn-row' },
+      el('button', { type: 'button', class: 'primary', title: 'Everything below in one zip, with the matching .ies (Ctrl+E)', onclick: () => exportCone('zip') }, 'Export all (.zip)'),
+      one('.glb', 'glb', 'The meshes, with vertex colours and two UV sets'), one('.obj', 'obj', 'The same meshes for tools that do not read glTF, in centimetres'),
+      one('Card', 'card', 'The card texture'), one('Mask', 'mask', 'The opening mask, which the slices use'), one('Noise', 'noise', 'The tiling noise texture'),
+      one('Recipe', 'recipe', 'The material, written out with its values')));
+    hint(box, 'The .glb also holds this whole setup, so opening it here brings the layers back. Save .ies does the same and gives you the matching profile.');
+  }
+  const CONE_TABS = { beam: renderBeam, motion: renderMotion, export: renderBuild };
 
   function renderOutput(box) {
     const o = app.doc.output;
@@ -846,7 +1141,30 @@
     });
   }
 
+  function setMode(mode) {
+    app.view.mode = mode === 'cone' ? 'cone' : 'ies';
+    const cone = app.view.mode === 'cone';
+    document.body.dataset.mode = app.view.mode;
+    if (cone && app.view.sideTab === 'output') app.view.sideTab = 'beam';
+    if (!cone && CONE_TABS[app.view.sideTab]) app.view.sideTab = 'layer';
+    // The first visit moves to a view that shows the cone from outside. After that the choice is the user's.
+    if (cone && !app.view.coneSeen) {
+      app.view.coneSeen = true;
+      if (app.view.preview.mode === 'first' || app.view.preview.mode === 'side') app.view.preview.mode = 'free';
+    }
+    $('map-title').textContent = cone ? 'Opening mask' : 'Top-down map';
+    $('curve-title').textContent = cone ? 'Length' : 'Slice';
+    $('bearing-label').textContent = cone ? 'Card bearing' : 'Bearing';
+    $('bearing').value = cone ? app.doc.lc.bearing : app.view.bearing;
+    $('bearing-lock').title = cone ? 'Stop the cards from being turned' : 'Stop the slice from being moved';
+    $('btn-cone').title = cone ? 'Bake the spot\'s cone falloff into the mask. Nothing else will apply it to a light cone.' : 'Show the spot\'s cone falloff on the map and slice. It is never saved into the file.';
+    map.invalidate();
+    dirty = true;
+    renderAll();
+  }
+
   function updateSegs() {
+    setSeg('mode', app.view.mode, (v) => { setMode(v); status(v === 'cone' ? 'Light cone: the layers are the opening the light shines through. Build picks what to make, and Export cone writes it.' : 'IES profile.'); });
     setSeg('side-tab', app.view.sideTab, (v) => { app.view.sideTab = v; updateSegs(); renderInspector(); });
     setSeg('map-extent', app.view.mapExtent, (v) => { app.view.mapExtent = +v; map.invalidate(); updateSegs(); app.requestDraw(); });
     setSeg('map-display', app.view.mapDisplay, (v) => { app.view.mapDisplay = v; updateSegs(); app.requestDraw(); });
@@ -874,6 +1192,11 @@
       }
       box.append(el('div', { class: 'field' }, label, seg));
     };
+    const cone = app.view.mode === 'cone';
+    if (cone && v.mode !== 'side') {
+      box.append(el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: app.view.play, onchange: (e) => { app.view.play = e.target.checked; if (app.view.sideTab === 'motion') renderInspector(); app.requestDraw(); } }), 'Play motion'));
+      box.append(el('label', { class: 'check', title: 'Turn the light itself off to judge the cone alone' }, el('input', { type: 'checkbox', checked: v.roomLight !== false, onchange: (e) => { v.roomLight = e.target.checked; app.requestDraw(); } }), 'Light the room'));
+    }
     if (v.mode !== 'side') {
       choice('Room', 'room', [['grey', 'Grey 18%'], ['checker', 'Checker']]);
       choice('Material', 'material', [['matte', 'Matte'], ['ball', 'Metal ball'], ['all', 'All metal']]);
@@ -909,6 +1232,10 @@
     if (v.mode !== 'side') ctl('Ambient', 'ambient', 0, 5, 0.05);
     else ctl('Haze', 'haze', 0, 1, 0.005);
     if (v.mode === 'free') box.append(el('div', { class: 'note' }, 'Hold right-click to look and fly with W A S D, Q and E, and Shift goes faster. Scroll moves forward. Otherwise, W and E switch the gizmo. Hold Ctrl while dragging it to snap.'));
+    if (cone && app.coneNote && v.mode !== 'side') box.append(el('div', { class: 'note warn' }, app.coneNote));
+    if (cone) box.append(el('div', { class: 'note' }, v.mode === 'side'
+      ? 'Side view shows what real haze would do with this profile, to judge a card against. The cone itself shows in the other views.'
+      : 'The cone is drawn with the material from the recipe, over the room the profile lights. Its brightness comes from Intensity, not from EV100. Free view lets you walk around and through it.'));
     box.append(el('div', { class: 'note' }, v.mode === 'side'
       ? (app.doc.lightType === 'point'
         ? 'Side view of a point light: no cone, so the whole 0–180° profile shows. Forward (V=0) is down and V=180 is up. C0 is left at bearing 0. Brightness is illustrative and scales with Haze.'
@@ -940,6 +1267,7 @@
   }
 
   function renderAll() {
+    document.body.dataset.mode = app.view.mode;
     $('doc-name').value = app.doc.name;
     $('light-type').value = app.doc.lightType;
     syncCone();
@@ -963,6 +1291,8 @@
     const maxId = Math.max(0, ...doc.layers.map((l) => l.id));
     nextId = Math.max(nextId, maxId + 1);
     app.doc = doc;
+    doc.lc = P.cone.complete(doc.lc);
+    if (app.view.mode === 'cone') $('bearing').value = doc.lc.bearing;
     if (doc.output.mode === 'free' && doc.output.scale === undefined) {
       const c = P.composite(doc);
       doc.output.scale = c.raw > 0 ? doc.output.peak / c.raw : 1;
@@ -980,6 +1310,17 @@
   // mode 'doc' replaces the profile, 'layer' adds the file on top, and 'ref' loads it for comparison.
   async function openFile(file, handle, mode = 'doc') {
     try {
+      if (/\.glb$/i.test(file.name)) {
+        // A cone exported from here carries its layers, so it opens like a saved profile.
+        const json = P.cone.readGlb(new Uint8Array(await file.arrayBuffer()));
+        const packed = json && json.asset && json.asset.extras && json.asset.extras.penumbra;
+        const doc = packed ? P.unpackDoc(packed) : null;
+        if (!doc) throw new Error('It was not exported from Penumbra, so it has no layers to open.');
+        loadDoc(doc);
+        setMode('cone');
+        status(`Opened ${file.name} with its layers and cone settings.`);
+        return;
+      }
       const parsed = P.parseIES(await file.text());
       const stem = file.name.replace(/\.ies$/i, '');
       const notes = parsed.type !== 1 ? ` Photometric type ${parsed.type}: only type C is fully supported.` : '';
@@ -1018,6 +1359,7 @@
   }
 
   const IES_TYPES = [{ description: 'IES profile', accept: { 'text/plain': ['.ies'] } }];
+  const OPEN_TYPES = [{ description: 'IES profile or Penumbra light cone', accept: { 'text/plain': ['.ies'], 'model/gltf-binary': ['.glb'] } }];
   let fileMode = 'doc';
   function pickFile(mode) {
     fileMode = mode;
@@ -1027,8 +1369,10 @@
   async function pickOpen() {
     if (!window.showOpenFilePicker) { pickFile('doc'); return; }
     try {
-      const [handle] = await window.showOpenFilePicker({ types: IES_TYPES });
-      openFile(await handle.getFile(), handle);
+      const [handle] = await window.showOpenFilePicker({ types: OPEN_TYPES });
+      const file = await handle.getFile();
+      // Only an .ies can be saved back over. A .glb is an export, not the working file.
+      openFile(file, /\.ies$/i.test(file.name) ? handle : null);
     } catch (e) {
       if (e.name !== 'AbortError') pickFile('doc');
     }
@@ -1072,8 +1416,8 @@
     for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
     const code = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     if (code.length > SHARE_LIMIT) {
-      status(app.doc.layers.some((l) => l.type === 'imported')
-        ? 'Too large for a link, because an imported file is part of this profile. Send the .ies instead.'
+      status(app.doc.layers.some((l) => l.type === 'imported' || l.type === 'image')
+        ? 'Too large for a link, because an imported file or picture is part of this profile. Send the .ies instead.'
         : 'Too large for a link. Send the .ies instead.', true);
       return;
     }
@@ -1153,6 +1497,102 @@
     app.requestDraw();
   }
 
+  // A picture as a mask layer. Unlike the trace image, this one is part of the light.
+  async function addMaskImage(file) {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
+      const c = el('canvas');
+      c.width = Math.max(1, Math.round(bitmap.width * scale));
+      c.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      // Transparent parts block light, the same as black.
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(bitmap, 0, 0, c.width, c.height);
+      const rgba = ctx.getImageData(0, 0, c.width, c.height).data, grey = new Uint8Array(c.width * c.height);
+      for (let i = 0; i < grey.length; i++) grey[i] = Math.round(0.2126 * rgba[i * 4] + 0.7152 * rgba[i * 4 + 1] + 0.0722 * rgba[i * 4 + 2]);
+      const cone = app.view.mode === 'cone';
+      const l = mk('image', file.name.replace(/\.[^.]+$/, ''), { blend: 'multiply', size: cone ? Math.max(1, Math.round(app.doc.lc.field * 0.8)) : 30, blur: 0, flip: false, source: file.name, data: { w: c.width, h: c.height, px: P.toBase64(grey) } });
+      app.doc.layers.push(l);
+      app.view.active = l.id;
+      app.view.sideTab = 'layer';
+      updateSegs();
+      app.changed(); app.commit(); renderInspector();
+      status(`Added ${file.name} as a mask layer. It multiplies the light below it: white lets light through.${scale < 1 ? ' It was scaled down to 512 pixels.' : ''}`);
+    } catch (e) {
+      status(`Could not read ${file.name} as an image.`, true);
+    }
+  }
+
+  // The files a light cone is made of. Each has a note, which the recipe lists.
+  async function coneFiles(only) {
+    const C = P.cone, lc = app.doc.lc, built = app.built, stem = fileStem(), bits = lc.export.bits;
+    const want = (kind) => !only || only === kind;
+    const files = [];
+    const texture = async (tex, w, h, depth, linear) => C.png(w, h, C.encode(tex, depth, linear));
+    const size = app.mask.size;
+    const cardName = `T_${stem}_Card.png`, maskName = `T_${stem}_Mask.png`, noiseName = `T_${stem}_Noise.png`;
+    const hasMesh = built.parts.some((p) => p.idx.length);
+    if ((want('glb') || want('zip')) && hasMesh) {
+      const images = {};
+      // Files that embed pictures expect 8-bit ones, whatever the loose textures use.
+      if (lc.export.embed) {
+        if (built.bake) images.card = await texture(built.bake.tex, built.bake.w, built.bake.h, 8);
+        if (lc.slices.on) images.slice = await texture(app.mask.M, size, size, 8);
+      }
+      const glb = C.glb(built.parts, { axis: lc.export.axis, mirror: lc.export.mirror, images, extras: { penumbra: P.packDoc({ ...app.doc, session: undefined }) } });
+      files.push({ kind: 'glb', name: `${stem}.glb`, data: glb, note: 'the meshes, in metres, with vertex colours and two UV sets. It also holds the layers, so Penumbra can open it again.' });
+    }
+    if ((want('obj') || want('zip')) && hasMesh) files.push({ kind: 'obj', name: `${stem}.obj`, data: C.obj(built.parts, { axis: lc.export.axis, mirror: lc.export.mirror }), note: 'the same meshes in centimetres, for tools that do not read glTF.' });
+    if ((want('card') || want('zip')) && built.bake) {
+      files.push({ kind: 'card', name: cardName, data: await texture(built.bake.tex, built.bake.w, built.bake.h, bits), note: `the card texture, ${built.bake.w} × ${built.bake.h}${built.bake.cols > 1 ? `, with ${built.bake.cols} cards side by side` : ''}. The opening is at the top.` });
+    }
+    if (want('mask') || (want('zip') && lc.slices.on)) files.push({ kind: 'mask', name: maskName, data: await texture(app.mask.M, size, size, bits), note: `the opening mask, ${size} × ${size}, which the slices use.` });
+    if (want('noise') || (want('zip') && lc.motion.on)) files.push({ kind: 'noise', name: noiseName, data: await texture(app.noise.tex, app.noise.size, app.noise.size, 8, true), note: `the tiling noise, ${app.noise.size} × ${app.noise.size}. It is 8-bit and linear: import it with sRGB off.` });
+    if (want('zip')) files.push({ kind: 'ies', name: `${stem}.ies`, data: P.writeIES({ ...app.doc, session: undefined }, app.comp), note: 'the matching IES profile for the light itself. It also holds the layers.' });
+    if (want('recipe') || want('zip')) {
+      const listed = only === 'recipe' ? (await coneFiles('zip')).filter((f) => f.kind !== 'recipe') : files;
+      files.push({ kind: 'recipe', name: `${stem}-material.md`, data: C.recipe({ name: app.doc.name || 'Light cone', lc, built, files: listed, tint: P.kelvinRGB(app.view.preview.kelvin) }), note: 'this sheet.' });
+    }
+    return files;
+  }
+
+  async function exportCone(kind) {
+    if (app.view.mode !== 'cone' || !app.built) return;
+    if (dirty) frame();
+    try {
+      const files = await coneFiles(kind);
+      if (kind === 'zip') {
+        if (!files.some((f) => f.kind === 'glb' || f.kind === 'card')) { status('Nothing to export yet. Turn on cards, a shell or slices under Build.', true); return; }
+        const name = `${fileStem()}-lightcone.zip`;
+        download(new Blob([P.cone.zip(files)], { type: 'application/zip' }), name);
+        status(`Saved ${name} to your downloads folder: ${files.length} files, ${app.built.tris} triangles.`);
+        return;
+      }
+      const file = files.find((f) => f.kind === kind);
+      if (!file) { status({ glb: 'No mesh to export. Turn on cards, a shell or slices under Build.', obj: 'No mesh to export. Turn on cards, a shell or slices under Build.', card: 'Cards are off, so there is no card texture.' }[kind] || 'Nothing to export.', true); return; }
+      download(new Blob([file.data]), file.name);
+      status(`Saved ${file.name} to your downloads folder.`);
+    } catch (e) {
+      status(`Could not export. ${e.message}`, true);
+    }
+  }
+
+  // Sets the field so the lit part of the beam fills the mask, with a little room around it.
+  function fitField() {
+    const N = app.comp.N;
+    let reach = 5;
+    for (let x = 126; x >= 0; x--) {
+      let peak = 0;
+      for (let y = 0; y < P.SIZE; y++) peak = Math.max(peak, N[x + y * P.SIZE]);
+      if (peak * app.coneAt((x * 180) / P.SIZE) >= 0.02) { reach = ((x + 1) * 180) / P.SIZE; break; }
+    }
+    app.doc.lc.field = Math.max(3, Math.min(80, Math.ceil(reach * 1.08)));
+    app.changed(); app.commit(); renderInspector();
+    status(`Field set to ${app.doc.lc.field}°, where the beam falls to 2% of its peak.`);
+  }
+
   async function save() {
     const session = app.doc.session;
     const text = P.writeIES({ ...app.doc, session: undefined }, app.comp);
@@ -1179,6 +1619,7 @@
   restoreView();
   const map = P.Map($('map'), app);
   const curve = P.Curve($('curve'), app);
+  const length = P.Length($('length'), app);
   let preview = null;
   try {
     preview = P.Preview($('preview'), app, $('preview-overlay'));
@@ -1190,6 +1631,10 @@
   $('btn-open').onclick = pickOpen;
   $('file-input').onchange = (e) => { if (e.target.files[0]) openFile(e.target.files[0], null, fileMode); e.target.value = ''; };
   $('btn-share').onclick = shareLink;
+  $('btn-export').onclick = () => exportCone('zip');
+  $('btn-fit').onclick = fitField;
+  $('btn-mask').onclick = () => $('mask-input').click();
+  $('mask-input').onchange = (e) => { if (e.target.files[0]) addMaskImage(e.target.files[0]); e.target.value = ''; };
   $('btn-map-png').onclick = () => savePNG($('map'), 'map');
   $('btn-preview-png').onclick = () => { if (preview) preview.draw(); savePNG($('preview'), 'preview'); };
   $('btn-ref-file').onclick = () => pickFile('ref');
@@ -1199,7 +1644,16 @@
   $('btn-undo').onclick = doUndo;
   $('btn-redo').onclick = doRedo;
   $('doc-name').onchange = (e) => { app.doc.name = e.target.value; pushUndo(); };
-  $('preset').onchange = (e) => { if (e.target.value) { loadDoc(PRESETS[e.target.value]()); status(`Started from ${e.target.selectedOptions[0].text}.`); } e.target.value = ''; };
+  $('preset').onchange = (e) => {
+    const key = e.target.value;
+    if (key) {
+      loadDoc(PRESETS[key]());
+      // A light cone preset is only worth seeing as a light cone.
+      if (key.startsWith('cone-') && app.view.mode !== 'cone') setMode('cone');
+      status(`Started from ${e.target.selectedOptions[0].text}.`);
+    }
+    e.target.value = '';
+  };
   $('light-type').onchange = (e) => {
     app.doc.lightType = e.target.value;
     if (e.target.value === 'point') {
@@ -1229,9 +1683,10 @@
     num.oninput = () => { if (num.value !== '' && Number.isFinite(+num.value)) setCone(key, +num.value); };
     num.onchange = () => { num.value = app.doc.cone[key]; app.commit(); };
   }
-  $('btn-cone').onclick = () => { app.view.applyCone = !app.view.applyCone; renderAll(); };
+  $('btn-cone').onclick = () => { app.view.applyCone = !app.view.applyCone; dirty = true; renderAll(); };
   $('symmetry').onchange = (e) => { app.doc.symmetry = e.target.value; app.changed(); app.commit(); };
   $('bearing').oninput = (e) => { if (e.target.value !== '') app.setBearing(+e.target.value); };
+  $('bearing').onchange = () => { if (app.view.mode === 'cone') app.commit(); };
   $('bearing-snap').value = app.view.bearingSnap;
   $('bearing-snap').onchange = (e) => { app.view.bearingSnap = +e.target.value; };
   $('bearing-reset').onclick = () => app.setBearing(0);
@@ -1257,6 +1712,7 @@
   $('add-layer').onchange = (e) => {
     if (!e.target.value) return;
     if (e.target.value === 'ies') { e.target.value = ''; pickFile('layer'); return; }
+    if (e.target.value === 'image') { e.target.value = ''; $('mask-input').click(); return; }
     const l = FACTORY[e.target.value]();
     app.doc.layers.push(l);
     app.view.active = l.id;
@@ -1279,6 +1735,7 @@
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); save(); return; }
     if ((e.ctrlKey || e.metaKey) && k === 'o') { e.preventDefault(); pickOpen(); return; }
+    if ((e.ctrlKey || e.metaKey) && k === 'e' && app.view.mode === 'cone') { e.preventDefault(); exportCone('zip'); return; }
     if (typing) return;
     if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
     if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); doRedo(); }
@@ -1290,18 +1747,20 @@
     e.preventDefault();
     const file = e.dataTransfer.files[0];
     if (!file) return;
-    if (file.type.startsWith('image/')) { loadTrace(file); return; }
+    // A picture is a guide to trace in IES mode, and a mask layer in Light cone mode.
+    if (file.type.startsWith('image/')) { if (app.view.mode === 'cone') addMaskImage(file); else loadTrace(file); return; }
     // Has to be asked for before the event ends. Only some browsers offer it.
     const item = e.dataTransfer.items && e.dataTransfer.items[0];
     const asked = item && item.getAsFileSystemHandle ? item.getAsFileSystemHandle().catch(() => null) : null;
     openFile(file, asked ? await asked : null);
   });
   window.addEventListener('pagehide', saveSession);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveSession(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveSession(); else app.requestDraw(); });
   wireLayerDragging();
   new ResizeObserver(() => app.requestDraw()).observe(document.querySelector('.workspace'));
 
   $('bearing').value = app.view.bearing;
+  document.body.dataset.mode = app.view.mode;
   window.penumbra = app;
   renderTraceControls();
   const last = savedDoc();
@@ -1312,5 +1771,6 @@
     loadDoc(app.doc, true);
     status('Started from the flashlight example.');
   }
+  setMode(app.view.mode);
   openSharedLink();
 })();

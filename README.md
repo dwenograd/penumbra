@@ -1,6 +1,6 @@
 # Penumbra
 
-A free IES profile editor for lighting artists. Shape a light with a top-down map, editable curves and composited layers, then save a standard `.ies` file.
+A free IES profile and light cone editor for lighting artists. Shape a light with a top-down map, editable curves and composited layers, then save a standard `.ies` file. Switch to Light cone and the same layers become the fake volumetric for that light: cards, meshes, textures and a material recipe.
 
 It runs in your browser with nothing to install, no network use and no engine plugin. Your files stay on your machine.
 
@@ -14,6 +14,22 @@ I'm a lighting artist, and I wanted an IES tool that goes beyond fixed 10° slid
 
 ## IES can do more than you think
 An IES profile can be asymmetric and hold noise like lens grime, so a beam can carry texture all on its own.
+
+## Light cones
+A light cone is the unlit card or mesh that stands in for a beam in haze. The Light cone switch in the top bar turns the layer stack into the opening the light shines through, and builds the cone from it. The profile and the cone come from one set of layers, so they match.
+
+- **Opening mask:** the light seen along its beam, on a flat plane. Every layer works here, with handles to drag. Polygon, Vent and Perforation layers cut panel shapes, and Mask image brings in a picture of a vent, grate, window or gobo.
+- **Cards:** one to eight flat cards through the beam. Each card shows the beam from its own side, packed side by side in one texture, so an uneven beam reads right from anywhere. New cones start with a single card that turns to face the camera.
+- **Shell:** a skin that follows the mask's outline and widens with the beam. Each separate opening gets its own shaft, or Merge wraps neighbours in one skin. The outlines are drawn on the mask in blue.
+- **Slices:** planes across the beam that show the mask, for looking along the beam.
+- **Spread:** match the profile, so the cone leaves at the light's own angles, or set an opening width and a spread yourself. Zero spread is a parallel shaft.
+- **Fades:** Edge fade softens the cone's outline and is baked into the textures, so it costs nothing at runtime. View fade hides cards and shell when the camera looks along the beam. Facing, depth and camera fades round it out.
+- **Length chart:** the beam from the side, with a falloff curve to drag.
+- **Motion:** two panning layers of a tiling noise texture, flicker, and a spin that turns the whole light.
+- **Preview:** the cone drawn over the room the profile lights, with the same material the recipe describes. Fly around and through it in Free view.
+- **Export cone:** one zip with a `.glb` and `.obj`, the card, mask and noise textures at 8 or 16 bits, the matching `.ies`, and a material recipe with every value and a Custom node. The `.glb` opens here again with its layers.
+
+Starting points for a spot cone, stage beam, window shaft, vent, grate and fan are under Start from.
 
 ## Features
 - **Top-down map:** see the whole light at once, in linear, stops or false colour, with draggable layer handles. The spot's inner and outer cone are marked on the map and the slice, so you can see what is projected while authoring the whole profile.
@@ -30,6 +46,9 @@ An IES profile can be asymmetric and hold noise like lens grime, so a beam can c
 - **Session restore:** your profile and view settings come back when you reopen the page, and opening a file or preset is an undo step.
 
 ## Limits
+- A light cone's material is a recipe, not an asset. You build it once in the engine and make instances.
+- The cone preview's brightness comes from its Intensity, not from EV100.
+- A shell takes up to 48 outlines. Past that, use slices.
 - The preview's tonemap is an ACES approximation, with no GI or reflections. Only the test ball casts shadows, and Source radius softens them with an approximation. Use the engine for final judgement.
 - Side view brightness is illustrative and scales with Haze.
 - Profiles are previewed and saved on a 256 x 256 grid, so very sharp edges soften.

@@ -226,3 +226,12 @@ button.toggle-on { background: #48484b; font-weight: 600; }
 
 [hidden] { display: none !important; }
 .preview-controls .check { min-height: 18px; }
+
+/* Each mode hides the other's controls. */
+body[data-mode="ies"] .cone-only, body[data-mode="cone"] .ies-only { display: none !important; }
+#mode button.on { background: var(--warm); border-color: var(--warm); color: var(--ink); }
+.k.white { background: #fff; }
+.inspector .stat { margin: 6px 0; color: var(--dim); }
+.inspector .stat b { color: var(--text); font-weight: 600; }
+.noise-thumb { display: block; width: 100%; height: 72px; margin: 6px 0; border: 1px solid var(--line); image-rendering: auto; }
+.note.warn { color: var(--warm); }

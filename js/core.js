@@ -43,6 +43,30 @@
       gF[i] = d[0]; gR[i] = d[1]; gU[i] = d[2];
     }
   }
+  // A grid is a list of directions to evaluate layers at. The profile's own grid is the 256 x 256
+  // one above. Light cones use a flat square in front of the light instead, as seen looking along the beam.
+  const POLAR = { key: 'polar', n: SIZE * SIZE, F: gF, R: gR, U: gU };
+
+  // The opening mask's grid: size x size points on a plane one unit in front of the light, reaching
+  // `field` degrees off axis at the middle of each edge. Row 0 is the top and column 0 is the left,
+  // matching the top-down map, so straight edges on the plane are straight lines in the mask.
+  let lastMaskGrid = null;
+  P.maskGrid = function (size, field) {
+    const key = `mask:${size}:${field}`;
+    if (lastMaskGrid && lastMaskGrid.key === key) return lastMaskGrid;
+    const n = size * size, reach = Math.tan(clamp(field, 1, 85) * RAD);
+    const F = new Float64Array(n), R = new Float64Array(n), U = new Float64Array(n);
+    for (let j = 0, i = 0; j < size; j++) {
+      const py = (((j + 0.5) / size) * 2 - 1) * reach;
+      for (let k = 0; k < size; k++, i++) {
+        const px = (((k + 0.5) / size) * 2 - 1) * reach;
+        const len = Math.sqrt(1 + px * px + py * py);
+        F[i] = 1 / len; R[i] = px / len; U[i] = -py / len;
+      }
+    }
+    lastMaskGrid = { key, n, size, field, F, R, U };
+    return lastMaskGrid;
+  };
 
   // Rotates the frame so forward lands on the layer's aim direction.
   function aimBasis(l) {
@@ -354,12 +378,139 @@
           return band * Math.pow(0.5 + 0.5 * Math.cos(l.count * (h - l.phase) * RAD), pow);
         };
       }
+      // The shapes below are also laid out on the flat plane, so they read as cut-outs in a panel
+      // in front of the light: regular polygons and stars, perforated sheet, and louvre slots.
+      case 'poly': {
+        const n = clamp(Math.round(l.sides || 6), 3, 24);
+        const R = Math.tan(clamp(l.radius, 0.1, 85) * RAD);
+        const step = Math.PI / n;
+        // The edge runs from a corner to the middle of a side. A star pulls that middle inward.
+        const k = Math.cos(step) * (1 - clamp(l.star || 0, 0, 0.95));
+        const bx = R * k * Math.cos(step), by = R * k * Math.sin(step);
+        const ex = bx - R, ey = by, len = Math.hypot(ex, ey);
+        const soft = Math.max(l.soft, 0.001) / 2;
+        return (t, h) => {
+          if (t >= 89.9) return 0;
+          const r = Math.tan(t * RAD);
+          let a = (h * RAD) % (2 * step);
+          if (a > step) a = 2 * step - a;
+          const c = Math.cos(t * RAD);
+          // Distance past the edge, turned back into degrees so Softness matches the other shapes.
+          const d = (((r * Math.cos(a) - R) * ey - r * Math.sin(a) * ex) / len) * DEG * c * c;
+          return 1 - smooth(-soft, soft, d);
+        };
+      }
+      case 'grid': {
+        const size = Math.max(l.pitch, 0.2);
+        const pitch = Math.tan(size * RAD);
+        const half = clamp(l.open, 0.02, 1) / 2;
+        const soft = Math.max(l.soft, 0.001) / size / 2;
+        const rows = l.stagger ? 0.8660254 : 1;
+        return (t, h) => {
+          if (t >= 89.9) return 0;
+          const r = Math.tan(t * RAD);
+          let x = (r * Math.cos(h * RAD)) / pitch;
+          const y = (r * Math.sin(h * RAD)) / pitch / rows;
+          const row = Math.round(y);
+          if (l.stagger && (row & 1)) x += 0.5;
+          const dx = Math.abs(x - Math.round(x)), dy = Math.abs(y - row) * rows;
+          const d = l.shape === 'square' ? Math.max(dx, dy) : l.shape === 'diamond' ? (dx + dy) * 0.7071 : Math.hypot(dx, dy);
+          return 1 - smooth(half - soft, half + soft, d);
+        };
+      }
+      case 'vent': {
+        const count = clamp(Math.round(l.count || 1), 1, 60);
+        const slot = Math.max(l.slot, 0.05), width = Math.max(l.width, 0.1);
+        const pitch = Math.tan((2 * slot + Math.max(l.gap, 0)) * RAD);
+        const corner = clamp(l.round || 0, 0, 1) * Math.min(width, slot);
+        const soft = Math.max(l.soft, 0.001) / 2;
+        const lean = Math.tan(clamp(l.lean || 0, -60, 60) * RAD);
+        return (t, h) => {
+          if (t >= 89.9) return 0;
+          const r = Math.tan(t * RAD);
+          const y = r * Math.sin(h * RAD);
+          const k = clamp(Math.round(y / pitch + (count - 1) / 2), 0, count - 1);
+          const cy = (k - (count - 1) / 2) * pitch;
+          // Lean slides each slot's ends past each other, into a parallelogram.
+          const x = r * Math.cos(h * RAD) - (y - cy) * lean;
+          const qx = Math.atan(Math.abs(x)) * DEG - (width - corner);
+          const qy = Math.atan(Math.abs(y - cy)) * DEG - (slot - corner);
+          const d = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - corner;
+          return 1 - smooth(-soft, soft, d);
+        };
+      }
+      case 'image': {
+        const im = imagePixels(l.data, l.blur || 0);
+        const reach = 2 * Math.tan(clamp(l.size, 0.5, 85) * RAD);
+        const tall = im.h / im.w;
+        const flip = l.flip ? -1 : 1;
+        return (t, h) => {
+          if (t >= 89.9) return 0;
+          const r = Math.tan(t * RAD);
+          const fx = (0.5 - (flip * r * Math.cos(h * RAD)) / reach) * im.w - 0.5;
+          const fy = (0.5 + (r * Math.sin(h * RAD)) / (reach * tall)) * im.h - 0.5;
+          if (fx < -1 || fy < -1 || fx > im.w || fy > im.h) return 0;
+          const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+          const at = (x, y) => (x < 0 || y < 0 || x >= im.w || y >= im.h ? 0 : im.px[x + y * im.w]);
+          const top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * tx;
+          const low = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * tx;
+          return top + (low - top) * ty;
+        };
+      }
       default:
         return () => 0;
     }
   }
 
-  function computeField(l, out) {
+  // A mask picture is kept as base64 text of 8-bit greys, so it survives saving like any other
+  // setting. Decoding and blurring happen once per picture and blur amount.
+  const decoded = new WeakMap();
+  const fromBase64 = (s) => (typeof atob === 'function' ? Uint8Array.from(atob(s), (c) => c.charCodeAt(0)) : new Uint8Array(Buffer.from(s, 'base64')));
+  P.toBase64 = (bytes) => {
+    if (typeof btoa !== 'function') return Buffer.from(bytes).toString('base64');
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    return btoa(s);
+  };
+  function boxBlur(src, w, h, radius) {
+    const out = new Float32Array(src.length), tmp = new Float32Array(src.length);
+    const pass = (from, to, n, stride, lines, lineStride) => {
+      for (let l = 0; l < lines; l++) {
+        const base = l * lineStride;
+        let sum = 0;
+        for (let i = -radius; i <= radius; i++) sum += from[base + clamp(i, 0, n - 1) * stride];
+        for (let i = 0; i < n; i++) {
+          to[base + i * stride] = sum / (2 * radius + 1);
+          sum += from[base + clamp(i + radius + 1, 0, n - 1) * stride] - from[base + clamp(i - radius, 0, n - 1) * stride];
+        }
+      }
+    };
+    pass(src, tmp, w, 1, h, w);
+    pass(tmp, out, h, w, w, 1);
+    return out;
+  }
+  P.boxBlur = boxBlur;
+  function imagePixels(data, blur) {
+    let c = decoded.get(data);
+    if (!c) {
+      const bytes = fromBase64(data.px);
+      const px = new Float32Array(data.w * data.h);
+      // The bytes are display values, as in any picture, so a mid grey lets through about a fifth of the light.
+      for (let i = 0; i < px.length; i++) px[i] = Math.pow((bytes[i] || 0) / 255, 2.2);
+      c = { sharp: px, blur: 0, px };
+      decoded.set(data, c);
+    }
+    const radius = Math.round(clamp(blur, 0, 64));
+    if (c.blur !== radius) {
+      // Two box passes are close to a Gaussian, and cheap at any radius.
+      c.px = radius ? boxBlur(boxBlur(c.sharp, data.w, data.h, radius), data.w, data.h, radius) : c.sharp;
+      c.blur = radius;
+    }
+    return { w: data.w, h: data.h, px: c.px };
+  }
+
+  function computeField(l, out, grid) {
+    const gF = grid.F, gR = grid.R, gU = grid.U;
     const b = aimBasis(l);
     const roll = l.roll || 0;
     const sq = l.squash || 1;
@@ -369,7 +520,7 @@
     const lattice = isNoise ? noiseLattice(k, l.seed || 1) : null;
     // These shapes depend only on the angle from their own axis, so the bearing is never worked out.
     const round = sq === 1 && (l.type === 'beam' || l.type === 'ring' || l.type === 'curve');
-    const n = SIZE * SIZE;
+    const n = grid.n;
     for (let i = 0; i < n; i++) {
       const f = gF[i], r = gR[i], u = gU[i];
       if (isNoise) {
@@ -396,20 +547,31 @@
     if (l.invert) for (let i = 0; i < n; i++) out[i] = out[i] < 1 ? 1 - out[i] : 0;
   }
 
-  const cache = new Map();
+  const cache = new Map(), maskCache = new Map();
+  // Tells one loaded picture from another without hashing its pixels on every edit.
+  const dataIds = new WeakMap();
+  let nextDataId = 1;
+  const dataKey = (data) => {
+    if (data.cd) return data.cd.length + ':' + data.cd[0] + ':' + data.h.length;
+    if (!dataIds.has(data)) dataIds.set(data, nextDataId++);
+    return 'img' + dataIds.get(data) + ':' + data.w + 'x' + data.h;
+  };
   const shapeKey = (l) => {
     const { name, blend, gain, mix, depth, enabled, solo, clip, data, ...shape } = l;
-    return JSON.stringify(shape) + (data ? data.cd.length + ':' + data.cd[0] + ':' + data.h.length : '');
+    return JSON.stringify(shape) + (data ? dataKey(data) : '');
   };
 
-  P.layerField = function (l) {
-    const key = shapeKey(l);
-    let c = cache.get(l.id);
-    if (!c) { c = { key: null, data: new Float32Array(SIZE * SIZE) }; cache.set(l.id, c); }
-    if (c.key !== key) { computeField(l, c.data); c.key = key; }
+  // A layer's own shape on a grid. The profile grid and the mask grid keep separate copies.
+  P.layerField = function (l, grid) {
+    const g = grid || POLAR;
+    const store = g === POLAR ? cache : maskCache;
+    const key = g.key + shapeKey(l);
+    let c = store.get(l.id);
+    if (!c || c.data.length !== g.n) { c = { key: null, data: new Float32Array(g.n) }; store.set(l.id, c); }
+    if (c.key !== key) { computeField(l, c.data, g); c.key = key; }
     return c.data;
   };
-  P.forgetLayer = (id) => cache.delete(id);
+  P.forgetLayer = (id) => { cache.delete(id); maskCache.delete(id); };
 
   // A normalized grid and peak for a parsed file, for use as a comparison reference.
   P.bakeIES = function (parsed) {
@@ -520,14 +682,15 @@
   // Multiply Depth at or above this is the plain multiply, all the way to black.
   P.FULL_DEPTH = 16;
 
-  P.composite = function (doc) {
-    const G = new Float32Array(SIZE * SIZE);
+  // Blends the layer stack on a grid. The result is not normalized.
+  function compositeGrid(doc, grid) {
+    const G = new Float32Array(grid.n);
     const anySolo = doc.layers.some((l) => l.solo);
     let prev = null;
     for (const l of doc.layers) {
       if (anySolo ? !l.solo : !l.enabled) continue;
       if (P.isAdjustment(l)) { applyAdjustment(G, l); continue; }
-      const F = P.layerField(l);
+      const F = P.layerField(l, grid);
       const clipTo = l.clip ? prev : null;
       const gain = Math.pow(2, l.gain || 0);
       const mix = l.mix === undefined ? 1 : l.mix;
@@ -552,6 +715,56 @@
       }
       prev = F;
     }
+    return G;
+  }
+
+  // The same symmetry modes as the profile, on the flat mask. Bilateral mirrors top to bottom,
+  // quadrant mirrors both ways, and axial averages around the axis.
+  function maskSymmetry(G, size, mode) {
+    if (mode === 'bilateral' || mode === 'quadrant') {
+      for (let j = 0; j < size; j++) {
+        const sj = j < size / 2 ? size - 1 - j : j;
+        for (let k = 0; k < size; k++) {
+          const sk = mode === 'quadrant' && k >= size / 2 ? size - 1 - k : k;
+          if (sj !== j || sk !== k) G[k + j * size] = G[sk + sj * size];
+        }
+      }
+    } else if (mode === 'axial') {
+      const bins = Math.ceil(size * 0.7072) + 2;
+      const sum = new Float64Array(bins), count = new Float64Array(bins);
+      const radius = (j, k) => Math.hypot(k + 0.5 - size / 2, j + 0.5 - size / 2);
+      for (let j = 0; j < size; j++) for (let k = 0; k < size; k++) {
+        const r = radius(j, k), b = Math.floor(r), t = r - b;
+        sum[b] += G[k + j * size] * (1 - t); count[b] += 1 - t;
+        sum[b + 1] += G[k + j * size] * t; count[b + 1] += t;
+      }
+      for (let b = 0; b < bins; b++) sum[b] = count[b] > 0 ? sum[b] / count[b] : 0;
+      for (let j = 0; j < size; j++) for (let k = 0; k < size; k++) {
+        const r = radius(j, k), b = Math.floor(r), t = r - b;
+        G[k + j * size] = sum[b] + (sum[b + 1] - sum[b]) * t;
+      }
+    }
+  }
+
+  // The light as seen looking along the beam, on a flat square: the opening mask a light cone is
+  // built from. M is normalized to its own peak. `cone` applies a spot's falloff, since nothing
+  // downstream of a baked cone will.
+  P.compositeMask = function (doc, size, field, cone) {
+    const grid = P.maskGrid(size, field);
+    const G = compositeGrid(doc, grid);
+    maskSymmetry(G, size, doc.symmetry);
+    if (cone) {
+      const terms = P.coneTerms(cone);
+      for (let i = 0; i < G.length; i++) G[i] *= P.coneFactor(terms, Math.acos(grid.F[i]) * DEG);
+    }
+    let raw = 0;
+    for (let i = 0; i < G.length; i++) if (G[i] > raw) raw = G[i];
+    if (raw > 0) for (let i = 0; i < G.length; i++) G[i] /= raw;
+    return { M: G, size, field, raw };
+  };
+
+  P.composite = function (doc) {
+    const G = compositeGrid(doc, POLAR);
     applySymmetry(G, doc.symmetry);
     let raw = 0;
     for (let i = 0; i < G.length; i++) if (G[i] > raw) raw = G[i];
@@ -665,6 +878,15 @@
       rows.join('\r\n'),
       '',
     ].join('\r\n');
+  };
+
+  // A whole document as text that survives being stored in a file's comments or metadata.
+  P.packDoc = (doc) => encode(JSON.stringify(doc));
+  P.unpackDoc = function (text) {
+    try {
+      const doc = JSON.parse(decode(String(text)));
+      return P.validDoc(doc) ? doc : null;
+    } catch (e) { return null; }
   };
 
   P.parseIES = function (text) {

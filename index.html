@@ -6,7 +6,7 @@
 <title>Penumbra</title>
 <link rel="stylesheet" href="css/app.css">
 </head>
-<body>
+<body data-mode="ies">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="currentColor"/></symbol>
   <symbol id="i-up" viewBox="0 0 16 16"><path d="M3.5 10 8 5.5l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
@@ -17,10 +17,14 @@
 
 <header class="topbar">
   <strong class="brand">Penumbra</strong>
+  <div class="seg" id="mode" role="group" aria-label="What to author">
+    <button data-v="ies" title="Author the light's IES profile">IES profile</button><button data-v="cone" title="Author a light cone for the same light: cards, meshes and their textures">Light cone</button>
+  </div>
   <input id="doc-name" class="doc-name" aria-label="Profile name" spellcheck="false">
   <div class="group">
     <button id="btn-open">Open .ies</button>
     <button id="btn-save" class="primary">Save .ies</button>
+    <button id="btn-export" class="primary cone-only" title="Download the light cone as one zip: mesh, textures, the matching .ies and a material recipe (Ctrl+E)">Export cone</button>
     <button id="btn-share" title="Copy a link that opens this profile with its layers. The profile travels inside the link itself; nothing is uploaded.">Copy link</button>
   </div>
   <div class="group">
@@ -34,6 +38,14 @@
       <option value="downlight">Downlight</option>
       <option value="washer">Wall washer</option>
       <option value="blank">Blank sliders</option>
+      <optgroup label="Light cones">
+        <option value="cone-spot">Spot cone</option>
+        <option value="cone-stage">Stage beam</option>
+        <option value="cone-window">Window shaft</option>
+        <option value="cone-vent">Vent slats</option>
+        <option value="cone-grate">Ceiling grate</option>
+        <option value="cone-fan">Fan guard</option>
+      </optgroup>
     </select>
   </label>
   <label class="field">Light
@@ -57,7 +69,8 @@
   </label>
   <span class="spacer"></span>
   <span id="status" class="status" role="status"></span>
-  <input id="file-input" type="file" accept=".ies,.IES" hidden>
+  <input id="file-input" type="file" accept=".ies,.IES,.glb" hidden>
+  <input id="mask-input" type="file" accept="image/*" hidden>
   <input id="trace-input" type="file" accept="image/*" hidden>
 </header>
 
@@ -74,10 +87,14 @@
           <option value="cutoff">Cutoff</option>
           <option value="rect">Rectangle</option>
           <option value="blinds">Blinds</option>
+          <option value="poly">Polygon or star</option>
+          <option value="vent">Vent</option>
+          <option value="grid">Perforation</option>
           <option value="repeat">Repeat</option>
           <option value="curve">Free curve</option>
           <option value="noise">Imperfection</option>
           <option value="ies">IES file…</option>
+          <option value="image">Mask image…</option>
           <optgroup label="Adjustment">
             <option value="tonecurve">Curves</option>
             <option value="levels">Levels</option>
@@ -90,7 +107,7 @@
     <section class="panel inspector-panel">
       <div class="panel-head">
         <div class="seg" id="side-tab" role="group" aria-label="Sidebar section">
-          <button data-v="layer">Layer</button><button data-v="output">Output</button>
+          <button data-v="layer">Layer</button><button data-v="output" class="ies-only">Output</button><button data-v="beam" class="cone-only">Beam</button><button data-v="motion" class="cone-only">Motion</button><button data-v="export" class="cone-only">Build</button>
         </div>
         <h2 id="inspector-title">Layer</h2>
       </div>
@@ -100,19 +117,21 @@
 
   <section class="panel map-panel">
     <div class="panel-head">
-      <h2>Top-down map</h2>
-      <div class="seg" id="map-extent" role="group" aria-label="Map extent">
+      <h2 id="map-title">Top-down map</h2>
+      <div class="seg ies-only" id="map-extent" role="group" aria-label="Map extent">
         <button data-v="90">0–90°</button><button data-v="180">0–180°</button>
       </div>
       <div class="seg" id="map-display" role="group" aria-label="Map display">
         <button data-v="linear">Linear</button><button data-v="stops">Stops</button><button data-v="false">False colour</button>
       </div>
       <button id="btn-cone" title="Show the spot's cone falloff on the map and slice. It is never saved into the file.">Apply cone</button>
-      <button id="btn-trace" title="Lay a photo or drawing over the map to trace against. It is a guide only and never becomes part of the profile. You can also drop an image on the window.">Trace image…</button>
+      <button id="btn-fit" class="cone-only" title="Set the field angle so the lit part of the beam fills the mask">Fit to beam</button>
+      <button id="btn-mask" class="cone-only" title="Add a picture as a mask layer: a vent, a grate, a window, a gobo. White lets light through. You can also drop an image on the window.">Mask image…</button>
+      <button id="btn-trace" class="ies-only" title="Lay a photo or drawing over the map to trace against. It is a guide only and never becomes part of the profile. You can also drop an image on the window.">Trace image…</button>
       <button id="btn-map-png" title="Save the map as a PNG">PNG</button>
     </div>
-    <div class="canvas-wrap"><canvas id="map" aria-label="Top-down intensity map. Drag the Slice handles to rotate the line plotted on the chart below, or drag layer handles."></canvas><span class="readout map-readout" id="map-readout"></span></div>
-    <div class="preview-controls" id="trace-controls" hidden></div>
+    <div class="canvas-wrap"><canvas id="map" aria-label="Top-down intensity map. Drag the Slice handles to rotate the line plotted on the chart below, or drag layer handles. In Light cone mode this is the opening mask, and the handles turn the cards."></canvas><span class="readout map-readout" id="map-readout"></span></div>
+    <div class="preview-controls ies-only" id="trace-controls" hidden></div>
   </section>
 
   <section class="panel preview-panel">
@@ -133,26 +152,28 @@
 
   <section class="panel curve-panel">
     <div class="panel-head">
-      <h2>Slice</h2>
-      <label class="field">Bearing <input id="bearing" class="num" type="number" min="0" max="360" step="0.5"></label>
+      <h2 id="curve-title">Slice</h2>
+      <label class="field"><span id="bearing-label">Bearing</span> <input id="bearing" class="num" type="number" min="0" max="360" step="0.5"></label>
       <label class="field" title="Snapping for dragging the slice handles on the map. Hold Shift while dragging to move freely.">Snap
         <select id="bearing-snap"><option value="0">Off</option><option value="1">1°</option><option value="5">5°</option><option value="15">15°</option><option value="45">45°</option></select>
       </label>
       <button id="bearing-reset" title="Return the slice to bearing 0">Reset</button>
       <button id="bearing-lock" title="Stop the slice from being moved">Lock</button>
-      <div class="seg" id="curve-scale" role="group" aria-label="Curve scale">
+      <span class="legend cone-only"><i class="k white"></i>Falloff you draw <i class="k warm"></i>Brightness after spread dimming</span>
+      <div class="seg ies-only" id="curve-scale" role="group" aria-label="Curve scale">
         <button data-v="linear">Linear</button><button data-v="stops">Stops</button>
       </div>
-      <button id="btn-perp" title="Also show the cut at 90° to the slice, in blue, on the map and the chart. Where the blue and yellow curves differ, the light isn't round.">Compare across</button>
-      <span class="legend"><i class="k warm"></i>Slice <span id="legend-perp"><i class="k cool"></i>Across</span> <i class="k ref"></i>Reference</span>
+      <button id="btn-perp" class="ies-only" title="Also show the cut at 90° to the slice, in blue, on the map and the chart. Where the blue and yellow curves differ, the light isn't round.">Compare across</button>
+      <span class="legend ies-only"><i class="k warm"></i>Slice <span id="legend-perp"><i class="k cool"></i>Across</span> <i class="k ref"></i>Reference</span>
       <span class="spacer"></span>
       <span class="readout" id="stats"></span>
     </div>
-    <div class="canvas-wrap"><canvas id="curve" aria-label="Intensity against vertical angle. Drag to draw the curve."></canvas></div>
+    <div class="canvas-wrap"><canvas id="curve" class="ies-only" aria-label="Intensity against vertical angle. Drag to draw the curve."></canvas><canvas id="length" class="cone-only" aria-label="The beam from the side, opening on the left, with its brightness along the length. Drag a point to move it, double-click to add one and right-click to remove it."></canvas></div>
   </section>
 </main>
 
 <script src="js/core.js"></script>
+<script src="js/cone.js"></script>
 <script src="js/references.js"></script>
 <script src="js/views.js"></script>
 <script src="js/preview.js"></script>

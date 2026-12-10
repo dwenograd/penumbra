@@ -1,5 +1,6 @@
 // WebGL preview. Samples the profile through a 256 x 256
 // bilinear lookup and spot cone falloff. The room is analytic, with no GI, and only the ball casts shadows.
+// In Light cone mode the cone's meshes are drawn over the room with the material the recipe describes.
 (function () {
   const VS = `#version 300 es
   in vec2 p; out vec2 uv;
@@ -130,6 +131,99 @@
     color = vec4(tonemap(lit), 1.0);
   }`;
 
+  // The light cone's meshes, placed at the light. Positions arrive in centimetres in the cone's
+  // own frame: X to the light's right, Y up, Z along the beam.
+  const CONE_VS = `#version 300 es
+  layout(location = 0) in vec3 pos;
+  layout(location = 1) in vec3 nrm;
+  layout(location = 2) in vec2 uv0;
+  layout(location = 3) in vec2 uv1;
+  layout(location = 4) in float col;
+  uniform vec3 camPos, camR, camU, camF, lightPos, lightF, lightT, lightB;
+  uniform vec2 aspect, acrossDir;
+  uniform float tanFov;
+  uniform bool billboard;
+  out vec3 wp, wn;
+  out vec2 t0, t1;
+  out float fade;
+  void main() {
+    vec3 p = pos * 0.01;
+    if (billboard) {
+      // A single card turned about the beam to face the camera.
+      vec3 onAxis = lightPos + lightF * p.z;
+      vec3 side = cross(lightF, camPos - onAxis);
+      float len = length(side);
+      side = len > 1e-5 ? side / len : lightB;
+      wp = onAxis + side * dot(p.xy, acrossDir);
+      wn = cross(side, lightF);
+    } else {
+      wp = lightPos + lightB * p.x + lightT * p.y + lightF * p.z;
+      wn = lightB * nrm.x + lightT * nrm.y + lightF * nrm.z;
+    }
+    t0 = uv0; t1 = uv1; fade = col;
+    vec3 d = wp - camPos;
+    float z = dot(d, camF);
+    const float near = 0.02, far = 200.0;
+    gl_Position = vec4(dot(d, camR) / (tanFov * aspect.x), dot(d, camU) / (tanFov * aspect.y), (z * (far + near) - 2.0 * far * near) / (far - near), z);
+  }`;
+
+  // The material from the recipe: shape texture, fade along the length, two panning noise layers,
+  // a fade for surfaces seen edge on, and soft meetings with the room and the camera.
+  const CONE_FS = `#version 300 es
+  precision highp float;
+  in vec3 wp, wn;
+  in vec2 t0, t1;
+  in float fade;
+  out vec4 color;
+  uniform sampler2D shape, noise;
+  uniform bool useShape, direct;
+  uniform vec3 camPos, room, tint;
+  uniform float time, intensity, gain, facingPower, depthFade, nearFade, strength, flicker, flickerSpeed;
+  uniform float viewFade, viewSoft, useView;
+  uniform vec3 beamAxis;
+  uniform vec4 panA, panB;
+  void main() {
+    vec3 v = wp - camPos;
+    float dist = length(v);
+    vec3 rd = v / dist;
+    // How far this view ray travels before the room or the ball, worked out the way the room shader does.
+    vec3 lo = vec3(-room.x * 0.5, 0.0, 0.0), hi = vec3(room.x * 0.5, room.y, room.z);
+    vec3 a1 = (lo - camPos) / rd, a2 = (hi - camPos) / rd;
+    vec3 tm = max(a1, a2);
+    float scene = min(tm.x, min(tm.y, tm.z));
+    vec3 sc = vec3(0.0, 0.5, room.z * 0.55);
+    vec3 oc = camPos - sc;
+    float b = dot(oc, rd), c = dot(oc, oc) - 0.25, disc = b * b - c;
+    if (disc > 0.0) { float ts = -b - sqrt(disc); if (ts > 0.0) scene = min(scene, ts); }
+    float soft = clamp((scene - dist) / max(depthFade, 1e-4), 0.0, 1.0) * clamp(dist / max(nearFade, 1e-4), 0.0, 1.0);
+    // Looking along the beam, cards and shell stack up into a blob, so they fade out there.
+    float off = degrees(acos(clamp(abs(dot(rd, beamAxis)), 0.0, 1.0)));
+    soft *= mix(1.0, smoothstep(viewFade, viewFade + max(viewSoft, 0.001), off), useView);
+    float s = 1.0;
+    // Stored as a square root, so eight bits hold the dim end without banding.
+    if (useShape) { s = texture(shape, t0).r; s *= s; }
+    float n = 1.0;
+    if (strength > 0.0) {
+      float na = texture(noise, t1 * panA.xy + time * panA.zw).r, nb = texture(noise, t1 * panB.xy + time * panB.zw).r;
+      n = mix(1.0, clamp(na * nb * 4.0, 0.0, 2.0), strength);
+    }
+    float face = pow(abs(dot(normalize(wn), rd)), facingPower);
+    float flick = 1.0 - flicker * (0.5 + 0.25 * sin(time * flickerSpeed) + 0.25 * sin(time * flickerSpeed * 2.7 + 1.3));
+    vec3 light = tint * (intensity * gain * s * fade * n * face * soft * flick);
+    // Drawn straight onto the picture when there is no buffer to sum into, so shaped for the screen here.
+    color = vec4(direct ? pow(1.0 - exp(-light), vec3(1.0 / 2.2)) : light, 1.0);
+  }`;
+
+  // Lays the summed cone light over the room. The shoulder keeps stacked layers from clipping hard.
+  const MIX_FS = `#version 300 es
+  precision highp float;
+  in vec2 uv; out vec4 color;
+  uniform sampler2D acc;
+  void main() {
+    vec3 c = 1.0 - exp(-texture(acc, uv * 0.5 + 0.5).rgb);
+    color = vec4(pow(c, vec3(1.0 / 2.2)), 1.0);
+  }`;
+
   const norm = (a) => { const l = Math.hypot(...a); return a.map((x) => x / l); };
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const add = (a, b, s = 1) => a.map((x, i) => x + b[i] * s);
@@ -144,12 +238,25 @@
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
       return s;
     };
-    const prog = gl.createProgram();
-    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
-    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    const program = (vs, fs) => {
+      const p = gl.createProgram();
+      gl.attachShader(p, sh(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    };
+    const prog = program(VS, FS);
+    // The light cone's programs are optional: if they fail, the room preview still works.
+    let coneProg = null, mixProg = null, coneIssue = '';
+    try { coneProg = program(CONE_VS, CONE_FS); mixProg = program(VS, MIX_FS); } catch (e) {
+      coneProg = null;
+      coneIssue = 'The cone can\'t be drawn in this browser: its shaders did not compile.';
+      console.warn('Light cone preview is off.', e);
+    }
     gl.useProgram(prog);
+    const quad = gl.createVertexArray();
+    gl.bindVertexArray(quad);
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -167,6 +274,182 @@
     const set1 = (n, v) => gl.uniform1f(u(n), v);
     let uploaded = null;
     let drag = null;
+
+    // Light cone resources. Cone light is summed in a float buffer, then laid over the room.
+    let floatTarget = !!gl.getExtension('EXT_color_buffer_float');
+    // Some browsers cap texture sizes well below the canvas, more so with fingerprinting protection on.
+    const maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048;
+    const problem = (text) => { if (coneIssue !== text) { coneIssue = text; if (app.coneProblem) app.coneProblem(text); } };
+    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+    let target = null, meshes = [], meshesOf = null, clock = 0, lastDraw = 0;
+    const texture8 = (wrap) => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+      if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+      return { t, of: null };
+    };
+    const cardTex = texture8(gl.CLAMP_TO_EDGE), maskTex = texture8(gl.CLAMP_TO_EDGE), noiseTex = texture8(gl.REPEAT);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    function fill(slot, values, w, h, root) {
+      if (slot.of === values) return;
+      slot.of = values;
+      // Past the browser's texture cap, the preview shows every other texel or fewer. The export keeps them all.
+      const step = Math.max(1, Math.ceil(Math.max(w, h) / maxTexture));
+      const tw = Math.floor(w / step), th = Math.floor(h / step);
+      const bytes = new Uint8Array(tw * th);
+      for (let y = 0, i = 0; y < th; y++) {
+        for (let x = 0; x < tw; x++, i++) {
+          const value = values[x * step + y * step * w];
+          const clamped = value < 0 ? 0 : value > 1 ? 1 : value;
+          bytes[i] = (root ? Math.sqrt(clamped) : clamped) * 255 + 0.5;
+        }
+      }
+      gl.bindTexture(gl.TEXTURE_2D, slot.t);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, tw, th, 0, gl.RED, gl.UNSIGNED_BYTE, bytes);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+    function uploadMeshes(built) {
+      if (meshesOf === built) return;
+      meshesOf = built;
+      for (const m of meshes) { gl.deleteBuffer(m.vbo); gl.deleteBuffer(m.ibo); gl.deleteVertexArray(m.vao); }
+      meshes = built.parts.filter((p) => p.idx.length).map((p) => {
+        const n = p.pos.length / 3, data = new Float32Array(n * 11);
+        for (let i = 0; i < n; i++) {
+          data.set(p.pos.subarray(i * 3, i * 3 + 3), i * 11);
+          data.set(p.nrm.subarray(i * 3, i * 3 + 3), i * 11 + 3);
+          data.set(p.uv0.subarray(i * 2, i * 2 + 2), i * 11 + 6);
+          data.set(p.uv1.subarray(i * 2, i * 2 + 2), i * 11 + 8);
+          data[i * 11 + 10] = p.col[i];
+        }
+        const vao = gl.createVertexArray(), vbo = gl.createBuffer(), ibo = gl.createBuffer();
+        gl.bindVertexArray(vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        [[0, 3, 0], [1, 3, 12], [2, 2, 24], [3, 2, 32], [4, 1, 40]].forEach(([at, size, offset]) => {
+          gl.enableVertexAttribArray(at);
+          gl.vertexAttribPointer(at, size, gl.FLOAT, false, 44, offset);
+        });
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, p.idx, gl.STATIC_DRAW);
+        gl.bindVertexArray(null);
+        return { vao, vbo, ibo, count: p.idx.length, material: p.material, gain: p.gain };
+      });
+    }
+    // The buffer cone light is summed into. It is smaller than the canvas where the browser caps
+    // texture sizes, and is stretched back when laid over the room. Returns whether it can be drawn to.
+    function ensureTarget(w, h) {
+      const fit = Math.min(1, maxTexture / w, maxTexture / h);
+      const tw = Math.max(1, Math.floor(w * fit)), th = Math.max(1, Math.floor(h * fit));
+      if (target && target.w === tw && target.h === th) return target.ok;
+      if (target) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.tex); }
+      const make = (float) => {
+        const t = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, float ? gl.RGBA16F : gl.RGBA8, tw, th, 0, gl.RGBA, float ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        const fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        return { fbo, tex: t, w: tw, h: th, ok };
+      };
+      target = make(floatTarget);
+      if (!target.ok && floatTarget) {
+        // No float buffers here after all. Eight bits still sum well enough to judge a cone by.
+        gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.tex);
+        floatTarget = false;
+        target = make(false);
+      }
+      return target.ok;
+    }
+
+    function drawCone(v, w, h, cam, cp, lp, lb) {
+      const built = app.built, lc = app.doc.lc, m = lc.motion;
+      if (!coneProg) { if (app.coneProblem) app.coneProblem(coneIssue); return; }
+      if (!built || !app.mask) return;
+      uploadMeshes(built);
+      if (!meshes.length) return;
+      gl.activeTexture(gl.TEXTURE1);
+      if (built.bake) fill(cardTex, built.bake.tex, built.bake.w, built.bake.h, true);
+      fill(maskTex, app.mask.M, app.mask.size, app.mask.size, true);
+      if (app.noise) fill(noiseTex, app.noise.tex, app.noise.size, app.noise.size, false);
+      // Without a buffer to sum into, the cone goes straight onto the picture. Stacked layers read
+      // a little brighter that way, but the shape, motion and fades are all there.
+      const buffered = ensureTarget(w, h);
+      gl.enable(gl.BLEND);
+      if (buffered) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+        gl.viewport(0, 0, target.w, target.h);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.blendFunc(gl.ONE, gl.ONE);
+      } else {
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+        problem('This browser would not give the cone preview a buffer to draw into, so it is drawn a simpler way. Stacked layers may look brighter than they will in an engine.');
+      }
+      gl.useProgram(coneProg);
+      const c = (n) => gl.getUniformLocation(coneProg, n);
+      gl.uniform3fv(c('camPos'), cp); gl.uniform3fv(c('camR'), cam.R); gl.uniform3fv(c('camU'), cam.U); gl.uniform3fv(c('camF'), cam.F);
+      gl.uniform3fv(c('lightF'), lb.F); gl.uniform3fv(c('lightT'), lb.U); gl.uniform3fv(c('lightB'), lb.R);
+      gl.uniform2f(c('aspect'), Math.max(w / h, 1), Math.max(h / w, 1));
+      gl.uniform1f(c('tanFov'), Math.tan(((v.fov / 2) * Math.PI) / 180));
+      gl.uniform3fv(c('room'), [v.roomW, v.roomH, v.roomD]);
+      gl.uniform3fv(c('tint'), P.kelvinRGB(v.kelvin));
+      gl.uniform1f(c('time'), clock);
+      gl.uniform1f(c('intensity'), lc.intensity);
+      gl.uniform1f(c('facingPower'), lc.facing);
+      gl.uniform1f(c('depthFade'), lc.depthFade / 100);
+      gl.uniform1f(c('nearFade'), lc.nearFade / 100);
+      gl.uniform1f(c('viewFade'), lc.viewFade); gl.uniform1f(c('viewSoft'), lc.viewSoft);
+      gl.uniform3fv(c('beamAxis'), lb.F);
+      gl.uniform1f(c('strength'), m.on && app.noise ? m.strength : 0);
+      gl.uniform1f(c('flicker'), m.on ? m.flicker : 0);
+      gl.uniform1f(c('flickerSpeed'), m.flickerSpeed);
+      gl.uniform4f(c('panA'), m.a.tileU, m.a.tileV, m.a.u, m.a.v);
+      gl.uniform4f(c('panB'), m.b.tileU, m.b.tileV, m.b.u, m.b.v);
+      gl.uniform1i(c('direct'), buffered ? 0 : 1);
+      gl.uniform1i(c('shape'), 1);
+      gl.uniform1i(c('noise'), 2);
+      gl.uniform2f(c('acrossDir'), Math.cos((lc.bearing * Math.PI) / 180), Math.sin((lc.bearing * Math.PI) / 180));
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, noiseTex.t);
+      gl.activeTexture(gl.TEXTURE1);
+      const rows = v.mode === 'wall' || v.mode === 'floor' || v.mode === 'free';
+      const count = rows ? Math.max(1, Math.min(12, Math.round(v.count))) : 1;
+      for (let i = 0; i < count; i++) {
+        gl.uniform3fv(c('lightPos'), add(lp, lb.R, (i - (count - 1) / 2) * v.spacing));
+        for (const mesh of meshes) {
+          gl.uniform1i(c('billboard'), mesh.material === 'card' && lc.cards.billboard && built.bake && built.bake.count === 1 ? 1 : 0);
+          gl.uniform1i(c('useShape'), mesh.material === 'shell' ? 0 : 1);
+          gl.bindTexture(gl.TEXTURE_2D, mesh.material === 'slice' ? maskTex.t : cardTex.t);
+          gl.uniform1f(c('gain'), mesh.gain);
+          gl.uniform1f(c('useView'), mesh.material === 'slice' ? 0 : 1);
+          gl.bindVertexArray(mesh.vao);
+          gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+        }
+      }
+      if (buffered) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, w, h);
+        gl.useProgram(mixProg);
+        gl.bindTexture(gl.TEXTURE_2D, target.tex);
+        gl.uniform1i(gl.getUniformLocation(mixProg, 'acc'), 1);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+        gl.bindVertexArray(quad);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      gl.disable(gl.BLEND);
+      gl.activeTexture(gl.TEXTURE0);
+    }
 
     function basis(yaw, pitch) {
       const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -374,6 +657,15 @@
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
       gl.viewport(0, 0, w, h);
       const v = app.view.preview;
+      const coneMode = app.view.mode === 'cone';
+      // Motion runs on its own clock, which stops while Play is off.
+      const now = performance.now();
+      if (app.view.play) clock += Math.min(0.1, Math.max(0, (now - lastDraw) / 1000));
+      lastDraw = now;
+      gl.useProgram(prog);
+      gl.bindVertexArray(quad);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
       const source = app.showRef && app.ref ? app.ref : app.comp;
       if (uploaded !== source.N) {
         gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -402,6 +694,12 @@
         cp = [0, room[1] * 0.5, room[2] - v.throw];
         lp = cp; lb = cam;
       }
+      // Spin turns the whole light about its beam, so the pattern it throws turns with the cone.
+      const spin = coneMode && app.doc.lc.motion.on ? app.doc.lc.motion.spin || 0 : 0;
+      if (spin) {
+        const a = (clock * spin * Math.PI) / 30, ca = Math.cos(a), sa = Math.sin(a);
+        lb = { F: lb.F, R: add(lb.R.map((x) => x * ca), lb.U, sa), U: add(lb.U.map((x) => x * ca), lb.R, -sa) };
+      }
       gl.uniform1i(u('mode'), v.mode === 'side' ? 3 : 0);
       gl.uniform2f(u('aspect'), Math.max(w / h, 1), Math.max(h / w, 1));
       set3('camPos', cp); set3('camR', cam.R); set3('camU', cam.U); set3('camF', cam.F);
@@ -410,7 +708,7 @@
       set3('lightB', lb.R);
       set3('room', room);
       set1('tanFov', Math.tan(((v.fov / 2) * Math.PI) / 180));
-      set1('peak', source.peak);
+      set1('peak', coneMode && v.roomLight === false ? 0 : source.peak);
       set1('exposure', 1 / (1.2 * Math.pow(2, v.ev)));
       set1('ambient', v.ambient);
       set1('radius', v.radius);
@@ -432,6 +730,7 @@
       gl.uniform1i(u('count'), rows ? Math.max(1, Math.min(12, Math.round(v.count))) : 1);
       set1('spacing', v.spacing);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (coneMode && v.mode !== 'side') drawCone(v, w, h, cam, cp, lp, lb);
       drawOverlay(v);
     }
 
