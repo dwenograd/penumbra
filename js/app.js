@@ -294,7 +294,9 @@
   // The mask, the meshes and their textures. Fast enough to run on every edit.
   function buildCone() {
     const C = P.cone, lc = app.doc.lc;
-    const spot = app.view.applyCone && app.doc.lightType === 'spot' ? app.doc.cone : null;
+    // The light in the engine always applies its spot cone, so the cone always does too. Apply cone
+    // only changes what the profile map shows.
+    const spot = app.doc.lightType === 'spot' ? app.doc.cone : null;
     app.mask = P.compositeMask(app.doc, C.MASK, lc.field, spot);
     app.mask.M = C.fadeEdges(app.mask.M, C.MASK, lc.edgeFade);
     app.built = C.build(app.mask.M, C.MASK, lc);
@@ -1157,7 +1159,9 @@
     $('bearing-label').textContent = cone ? 'Card bearing' : 'Bearing';
     $('bearing').value = cone ? app.doc.lc.bearing : app.view.bearing;
     $('bearing-lock').title = cone ? 'Stop the cards from being turned' : 'Stop the slice from being moved';
-    $('btn-cone').title = cone ? 'Bake the spot\'s cone falloff into the mask. Nothing else will apply it to a light cone.' : 'Show the spot\'s cone falloff on the map and slice. It is never saved into the file.';
+    // A light cone always carries the spot's falloff, so the toggle only belongs to the profile view.
+    $('btn-cone').hidden = cone;
+    $('btn-cone').title = 'Show the spot\'s cone falloff on the map and slice. It is never saved into the file.';
     map.invalidate();
     dirty = true;
     renderAll();
