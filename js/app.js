@@ -1267,7 +1267,8 @@
     }
     syncCone();
     updateSliderReadouts();
-    app.requestDraw();
+    // The light cone bakes the spot's falloff into its mask, so it has to rebuild as the cone moves.
+    if (app.view.mode === 'cone') app.changed(); else app.requestDraw();
   }
 
   function renderAll() {
