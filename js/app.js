@@ -1006,8 +1006,9 @@
       el('button', { type: 'button', class: 'primary', title: 'Everything below in one zip, with the matching .ies (Ctrl+E)', onclick: () => exportCone('zip') }, 'Export all (.zip)'),
       one('.glb', 'glb', 'The meshes, with vertex colours and two UV sets'), one('.obj', 'obj', 'The same meshes for tools that do not read glTF, in centimetres'),
       one('Card', 'card', 'The card texture'), one('Mask', 'mask', 'The opening mask, which the slices use'), one('Noise', 'noise', 'The tiling noise texture'),
+      one('Light function', 'lightfn', 'The same profile as the .ies, as a lossless 16-bit texture for a light function'),
       one('Recipe', 'recipe', 'The material, written out with its values')));
-    hint(box, 'The .glb also holds this whole setup, so opening it here brings the layers back. Save .ies does the same and gives you the matching profile.');
+    hint(box, 'The .glb also holds this whole setup, so opening it here brings the layers back. Save .ies does the same and gives you the matching profile. Light function is that same profile as a lossless 16-bit texture, for when you would rather drive the light with a light function than an IES, or need the pattern in a material: the zip always includes it, and the recipe says how to use it.');
   }
   const CONE_TABS = { beam: renderBeam, motion: renderMotion, export: renderBuild };
 
@@ -1556,9 +1557,18 @@
     if (want('mask') || (want('zip') && lc.slices.on)) files.push({ kind: 'mask', name: maskName, data: await texture(app.mask.M, size, size, bits), note: `the opening mask, ${size} × ${size}, which the slices use.` });
     if (want('noise') || (want('zip') && lc.motion.on)) files.push({ kind: 'noise', name: noiseName, data: await texture(app.noise.tex, app.noise.size, app.noise.size, 8, true), note: `the tiling noise, ${app.noise.size} × ${app.noise.size}. It is 8-bit and linear: import it with sRGB off.` });
     if (want('zip')) files.push({ kind: 'ies', name: `${stem}.ies`, data: P.writeIES({ ...app.doc, session: undefined }, app.comp), note: 'the matching IES profile for the light itself. It also holds the layers.' });
+    let lightFn = null;
+    if (want('lightfn') || want('zip') || want('recipe')) {
+      lightFn = { ...C.lightFunction(app.doc, app.comp, 1024), name: `T_${stem}_LightFunction.png`, peak: app.comp.peak };
+      if (only !== 'recipe') {
+        files.push({ kind: 'lightfn', name: lightFn.name, data: await texture(lightFn.tex, lightFn.w, lightFn.h, 16), note: lightFn.kind === 'gobo'
+          ? `the same profile as the .ies, for a light function, ${lightFn.w} × ${lightFn.h}, 16-bit and lossless. A flat projection along the beam, out to ${+lightFn.angle.toFixed(2)}°.`
+          : `the same profile as the .ies, for a light function, ${lightFn.w} × ${lightFn.h}, 16-bit and lossless. The whole sphere: H across, V down.` });
+      }
+    }
     if (want('recipe') || want('zip')) {
       const listed = only === 'recipe' ? (await coneFiles('zip')).filter((f) => f.kind !== 'recipe') : files;
-      files.push({ kind: 'recipe', name: `${stem}-material.md`, data: C.recipe({ name: app.doc.name || 'Light cone', lc, built, files: listed, tint: P.kelvinRGB(app.view.preview.kelvin) }), note: 'this sheet.' });
+      files.push({ kind: 'recipe', name: `${stem}-material.md`, data: C.recipe({ name: app.doc.name || 'Light cone', lc, built, files: listed, tint: P.kelvinRGB(app.view.preview.kelvin), lightFn }), note: 'this sheet.' });
     }
     return files;
   }

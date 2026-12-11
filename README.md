@@ -27,7 +27,7 @@ A light cone is the unlit card or mesh that stands in for a beam in haze. The Li
 - **Length chart:** the beam from the side, with a falloff curve to drag.
 - **Motion:** two panning layers of a tiling noise texture, flicker, and a spin that turns the whole light.
 - **Preview:** the cone drawn over the room the profile lights, with the same material the recipe describes. Fly around and through it in Free view.
-- **Export cone:** one zip with a `.glb` and `.obj`, the card, mask and noise textures at 8 or 16 bits, the matching `.ies`, and a material recipe with every value and a Custom node. The `.glb` opens here again with its layers.
+- **Export cone:** one zip with a `.glb` and `.obj`, the card, mask and noise textures at 8 or 16 bits, the matching `.ies`, the same profile as a lossless 16-bit light function texture (a gobo for a spot, the whole sphere for a point light), and a material recipe with every value and a Custom node. The `.glb` opens here again with its layers.
 
 Starting points for a spot cone, stage beam, window shaft, vent, grate and fan are under Start from.
 

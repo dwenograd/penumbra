@@ -403,3 +403,37 @@ test('the material recipe lists the view fade', () => {
   const text = C.recipe({ name: 'Test', lc, built: C.build(disc(15), S, lc), files: [{ name: 'Test.glb', note: 'mesh' }], tint: [1, 1, 1] });
   assert.ok(/ViewFadeAngle \| 15/.test(text) && /UseViewFade/.test(text) && /BeamAxis/.test(text), 'recipe has the view fade');
 });
+
+test('the light function texture is the same profile as the IES', () => {
+  const d = doc([beam(1, 12, { soft: 4, aimV: 8, aimH: 30 })], { lightType: 'spot', cone: { inner: 0, outer: 40 } });
+  const comp = P.composite(d);
+  const lf = C.lightFunction(d, comp, 256);
+  assert.strictEqual(lf.kind, 'gobo');
+  assert.ok(lf.angle > 12 && lf.angle <= 40, `reaches past the light and no further than the outer cone (${lf.angle})`);
+  // A pixel's direction, worked out on its own, reads the same value the profile has there.
+  const T = Math.tan((lf.angle * Math.PI) / 180);
+  for (const [i, j] of [[128, 128], [150, 100], [90, 170], [200, 128]]) {
+    const x = ((i + 0.5) / 256 * 2 - 1) * T, y = -(((j + 0.5) / 256 * 2 - 1) * T);
+    const len = Math.hypot(1, x, y);
+    const v = Math.acos(1 / len) * 180 / Math.PI;
+    let h = Math.atan2(-(y / len), -(x / len)) * 180 / Math.PI; if (h < 0) h += 360;
+    assert.ok(Math.abs(lf.tex[i + j * 256] - P.sample(comp.N, v, h)) < 1e-6, `pixel ${i},${j}`);
+  }
+  assert.strictEqual(lf.tex[0], 0, 'corners outside the circle are dark');
+  let peak = 0; for (const t of lf.tex) peak = Math.max(peak, t);
+  assert.ok(Math.abs(peak - 1) < 0.02, 'white is the peak');
+  // A point light gets the grid itself, H across and V down.
+  const p = { ...d, lightType: 'point' };
+  const ll = C.lightFunction(p, comp);
+  assert.strictEqual(ll.kind, 'latlong');
+  for (const [x, y] of [[0, 0], [20, 31], [100, 200], [255, 7]]) assert.strictEqual(ll.tex[y + x * 256], comp.N[x + y * 256]);
+});
+
+test('the recipe explains the light function', () => {
+  const lc = C.complete(C.defaults());
+  const d = doc([beam(1, 15)], { lightType: 'spot', cone: { inner: 0, outer: 50 } });
+  const comp = P.composite(d);
+  const lightFn = { ...C.lightFunction(d, comp, 64), name: 'T_Test_LightFunction.png', peak: 2000 };
+  const text = C.recipe({ name: 'Test', lc, built: C.build(disc(15), S, lc), files: [], tint: [1, 1, 1], lightFn });
+  assert.ok(/## Light function \(instead of the IES\)/.test(text) && /T_Test_LightFunction\.png/.test(text) && /2000 cd/.test(text) && /L\.y \/ L\.x/.test(text));
+});

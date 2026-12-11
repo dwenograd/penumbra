@@ -317,13 +317,48 @@
 
       // Slice plane through the centre. In Light cone mode it is the first card, and the rest follow it.
       const b = bearingNow();
+      const cardTags = [];
       if (flat && app.doc.lc.cards.on) {
-        const count = Math.max(1, Math.min(8, Math.round(app.doc.lc.cards.count)));
+        const lc = app.doc.lc;
+        const count = Math.max(1, Math.min(8, Math.round(lc.cards.count)));
+        // A card is not a slice: it looks through the beam across its line and sums everything in a
+        // band as wide as Look-through. The band is shaded so that reads on the mask.
+        const band = (h, alpha) => {
+          const [ax, ay] = toScreen(ext, h), [bx, by] = toScreen(ext, h + 180);
+          const len = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / len, ny = (bx - ax) / len;
+          const hw = Math.max(0, Math.min(1, lc.depth)) * R;
+          if (hw < 1) return;
+          ctx.save();
+          ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
+          ctx.globalAlpha = alpha; ctx.fillStyle = WARM;
+          ctx.beginPath();
+          ctx.moveTo(ax + nx * hw, ay + ny * hw); ctx.lineTo(bx + nx * hw, by + ny * hw);
+          ctx.lineTo(bx - nx * hw, by - ny * hw); ctx.lineTo(ax - nx * hw, ay - ny * hw);
+          ctx.closePath(); ctx.fill();
+          ctx.globalAlpha = Math.min(1, alpha * 5); ctx.strokeStyle = WARM; ctx.setLineDash([3 * dpr, 4 * dpr]);
+          for (const s of [1, -1]) { ctx.beginPath(); ctx.moveTo(ax + nx * hw * s, ay + ny * hw * s); ctx.lineTo(bx + nx * hw * s, by + ny * hw * s); ctx.stroke(); }
+          // Arrows across the band: the way the card looks through the beam.
+          ctx.setLineDash([]); ctx.lineWidth = 1.25 * dpr;
+          const mx = (ax + bx) / 2, my = (ay + by) / 2, ux = (bx - ax) / len, uy = (by - ay) / len;
+          for (const off of [-0.55, 0.55]) {
+            const px = mx + ux * R * off, py = my + uy * R * off, tip = Math.min(hw, R * 0.5) * 0.8, head = 5 * dpr;
+            ctx.beginPath(); ctx.moveTo(px - nx * tip, py - ny * tip); ctx.lineTo(px + nx * tip, py + ny * tip); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(px + nx * tip, py + ny * tip);
+            ctx.lineTo(px + nx * (tip - head) + ux * head * 0.6, py + ny * (tip - head) + uy * head * 0.6);
+            ctx.moveTo(px + nx * tip, py + ny * tip);
+            ctx.lineTo(px + nx * (tip - head) - ux * head * 0.6, py + ny * (tip - head) - uy * head * 0.6);
+            ctx.stroke();
+          }
+          ctx.restore();
+        };
+        band(b, 0.1);
         ctx.save();
         ctx.strokeStyle = WARM; ctx.globalAlpha = 0.45; ctx.setLineDash([2 * dpr, 4 * dpr]);
         for (let c = 1; c < count; c++) {
-          const [ax, ay] = toScreen(ext, b + (c * 180) / count), [bx, by] = toScreen(ext, b + (c * 180) / count + 180);
+          const h = b + (c * 180) / count;
+          const [ax, ay] = toScreen(ext, h), [bx, by] = toScreen(ext, h + 180);
           ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+          cardTags.push([lc.cards.perCard ? `Card ${c + 1}` : `Card ${c + 1}, same picture`, ax, ay]);
         }
         ctx.restore();
       }
@@ -343,15 +378,24 @@
       // Names the two lines, since the chart below them plots what they cross.
       const tag = (text, x, y, color) => {
         const inward = 44 * dpr, d = Math.hypot(cx - x, cy - y) || 1;
-        const tx = x + ((cx - x) / d) * inward, ty = y + ((cy - y) / d) * inward;
-        const w = ctx.measureText(text).width + 8 * dpr, h = 15 * dpr;
+        const w = ctx.measureText(text).width + 8 * dpr, h = 15 * dpr, edge = 4 * dpr;
+        // Kept inside the view, so a long name near the rim isn't cut off.
+        const tx = Math.min(Math.max(x + ((cx - x) / d) * inward, w / 2 + edge), ctx.canvas.width - w / 2 - edge);
+        const ty = Math.min(Math.max(y + ((cy - y) / d) * inward, h / 2 + edge), ctx.canvas.height - h / 2 - edge);
         ctx.fillStyle = 'rgba(9,9,10,0.82)';
         ctx.fillRect(tx - w / 2, ty - h / 2, w, h);
         ctx.fillStyle = color;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(text, tx, ty);
       };
-      tag(flat ? 'Card' : 'Slice', x0, y0, WARM);
+      const cname = (h) => `C${Math.round(((h % 360) + 360) % 360)}`;
+      if (!flat) tag(`Slice ${cname(b)} to ${cname(b + 180)}`, x0, y0, WARM);
+      else {
+        const lc = app.doc.lc, one = Math.round(lc.cards.count) <= 1;
+        const sees = lc.depth <= 0.001 ? 'a slice down the middle' : lc.depth >= 0.99 ? 'sees through the whole beam' : 'sees through the shaded band';
+        tag(!lc.cards.on ? 'Side view' : one && lc.cards.billboard ? `Card, faces camera: ${sees}` : `Card 1: ${sees}`, x0, y0, WARM);
+        for (const [text, x, y] of cardTags) tag(text, x, y, WARM);
+      }
       if (app.view.showPerp && !flat) tag('Across', x2, y2, COOL);
       for (const [text, lx, ly] of coneLabels) {
         const w = ctx.measureText(text).width + 8 * dpr, h = 15 * dpr;
@@ -530,7 +574,7 @@
       ctx.fillStyle = LABEL; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
       ctx.fillText('Opening', p.l + 5 * dpr, p.t + 3 * dpr);
       ctx.textAlign = 'right';
-      ctx.fillText(lc.cards.on ? 'First card, as exported' : 'Side view', W - p.r - 5 * dpr, p.t + 3 * dpr);
+      ctx.fillText(lc.cards.on ? 'Card 1 as exported: the shaded band on the mask, seen from the side' : 'Side view of the beam', W - p.r - 5 * dpr, p.t + 3 * dpr);
     }
 
     const pos = (e) => {
@@ -674,6 +718,21 @@
       }
       plot(app.comp.N, b + 180, WARM, [1, 3], 1.25);
       plot(app.comp.N, b, WARM, null, 1.75);
+
+      // Says which planes of the profile the lines are, to match the Slice line on the map. A line down,
+        // so it clears the cone labels along the top.
+      {
+        const c = (h) => `C${Math.round(((h % 360) + 360) % 360)}`;
+        const items = [[`${c(b)} solid`, WARM], [`${c(b + 180)} dotted`, WARM]];
+        if (app.view.showPerp) items.push([`${c(b + 90)} and ${c(b + 270)} across`, COOL]);
+        ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+        let x = W - p.r - 6 * dpr;
+        for (let i = items.length - 1; i >= 0; i--) {
+          ctx.fillStyle = items[i][1]; ctx.fillText(items[i][0], x, p.t + 18 * dpr);
+          x -= ctx.measureText(items[i][0]).width + 12 * dpr;
+        }
+        ctx.fillStyle = LABEL; ctx.fillText('Slice through the profile:', x, p.t + 18 * dpr);
+      }
 
       const l = app.activeLayer();
       if (l && (l.type === 'curve' || l.type === 'sliders')) {

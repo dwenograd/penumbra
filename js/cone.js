@@ -409,6 +409,39 @@
     return out;
   };
 
+  // The profile as a texture for a light function, for when the IES itself can't be used: a cone's
+  // material can't read one. It comes from the same 256 x 256 grid the .ies is written from and holds
+  // no spot falloff, edge fade or field crop, so it is the light as the profile describes it.
+  // A spot gets a flat projection seen along the beam, out to where its light ends; a point light
+  // gets the whole sphere, with H across and V down, a straight copy of the grid.
+  C.lightFunction = function (doc, comp, size) {
+    const N = comp.N, S = P.SIZE;
+    if (doc.lightType !== 'spot') {
+      const tex = new Float32Array(S * S);
+      for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) tex[i + j * S] = N[j + i * S];
+      return { kind: 'latlong', tex, w: S, h: S, angle: 180 };
+    }
+    // How far out any light reaches, to the nearest grid step past the last value 16 bits can hold.
+    let last = 0;
+    for (let x = 0; x < S; x++) for (let y = 0; y < S; y++) if (N[x + y * S] > 0.5 / 65535) { last = Math.max(last, x); break; }
+    const outer = doc.cone ? doc.cone.outer : 80;
+    const angle = clamp(Math.min(((last + 2) * 180) / S, outer, 80), 1, 80);
+    const n = Math.max(16, Math.round(size || 1024)), reach = Math.tan(angle * RAD), tex = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) {
+      const y = -(((j + 0.5) / n) * 2 - 1) * reach;
+      for (let i = 0; i < n; i++) {
+        const x = (((i + 0.5) / n) * 2 - 1) * reach;
+        const len = Math.sqrt(1 + x * x + y * y), f = 1 / len, r = x / len, u = y / len;
+        const v = (Math.acos(clamp(f, -1, 1)) * 180) / Math.PI;
+        let h = (Math.atan2(-u, -r) * 180) / Math.PI;
+        if (h < 0) h += 360;
+        // Square corners lie outside the circle the angle sets, where the light function would never reach.
+        tex[i + j * n] = Math.hypot(x, y) > reach ? 0 : Math.max(0, P.sample(N, v, h));
+      }
+    }
+    return { kind: 'gobo', tex, w: n, h: n, angle };
+  };
+
   // Everything a light cone is made of, from the mask and settings.
   C.build = function (M, size, lc) {
     const I = C.intensity(lc);
@@ -743,7 +776,7 @@
   // The material, written out: what the preview draws, as settings and as shader code to rebuild
   // in an engine.
   C.recipe = function (info) {
-    const { name, lc, built, files, tint } = info;
+    const { name, lc, built, files, tint, lightFn } = info;
     const s = built.shape, m = lc.motion, f = (n, d = 2) => +(+n).toFixed(d);
     const has = (kind) => built.parts.some((p) => p.material === kind && p.idx.length);
     const lines = [];
@@ -761,6 +794,30 @@
         ? '- Textures are 16-bit and linear. Import as greyscale (G16) with sRGB off.'
         : '- Textures are 8-bit with display gamma. Import as greyscale (G8) or a single channel, with sRGB on.',
       '- Card and mask textures: set X and Y tiling to Clamp. The noise texture tiles: leave it on Wrap.', '');
+    if (lightFn) {
+      const a = f(lightFn.angle, 3);
+      lines.push('## Light function (instead of the IES)', '',
+        `${lightFn.name} is the same profile as the .ies, as a 16-bit linear PNG: no compression, so nothing is lost. Use it when you want the light's pattern in a light function rather than as an IES profile, or anywhere a material needs to read the profile, since materials can't read an IES.`, '',
+        '- Use one or the other on the light. With both, the pattern applies twice.',
+        `- With the light function, give the light no IES profile and set its intensity to the profile's peak, ${f(lightFn.peak, 1)} cd. White in the texture is that peak.`,
+        '- Import it as 16-bit greyscale with sRGB off and no compression. Set tiling to Clamp.',
+        '- The spot\'s own inner and outer cone still apply on top, the same as with the IES.', '');
+      if (lightFn.kind === 'gobo') {
+        lines.push(`It is a flat projection seen along the beam, reaching ${a}° from the axis at the middle of each edge. Up in the texture is the light's up, and the middle is the beam's axis. In the light function, with L the direction from the light to the shaded point in the light's own space (X forward along the beam, Y right, Z up):`, '',
+          '```hlsl',
+          `float2 uv = 0.5 + 0.5 * float2(L.y / L.x, -L.z / L.x) / ${f(Math.tan(lightFn.angle * Math.PI / 180), 6)}; // tan(${a}°)`,
+          'float lit = L.x > 0.0 ? Texture.SampleLevel(Sampler, uv, 0).r : 0.0;',
+          '```', '',
+          'If the pattern comes out mirrored against the IES on the same light, flip U (1 - uv.x).', '');
+      } else {
+        lines.push('It covers the whole sphere: H from 0 to 360° across, V from 0 to 180° down, one pixel per step of the 256 x 256 grid the engine bakes an IES into. With L as above:', '',
+          '```hlsl',
+          'float v = acos(clamp(L.x, -1.0, 1.0)) / 3.14159265;',
+          'float h = atan2(-L.z, -L.y) / 6.28318531; h = h < 0.0 ? h + 1.0 : h;',
+          'float lit = Texture.SampleLevel(Sampler, float2(h + 0.5 / 256.0, v + 0.5 / 256.0), 0).r;',
+          '```', '', 'Wrap U and clamp V for this one.', '');
+      }
+    }
     lines.push('## Material', '',
       'One material covers every part. Make instances for the card, shell and slice meshes and change only what the table lists per part.', '',
       '- Shading model Unlit, blend mode Additive, two sided.',
