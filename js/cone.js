@@ -12,7 +12,7 @@
   C.MASK = 512;
 
   C.defaults = () => ({
-    field: 30, spreadMode: 'profile', start: 6, width: 60, spread: 6, length: 300, dim: 0.35,
+    field: 30, autoField: true, spreadMode: 'profile', start: 6, width: 60, spread: 6, length: 300, dim: 0.35,
     falloff: [{ a: 0, v: 0, s: 0 }, { a: 0.04, v: 1, s: 0 }, { a: 0.55, v: 0.42, s: 0 }, { a: 1, v: 0, s: 0 }],
     depth: 1, bearing: 0, intensity: 1, facing: 2, depthFade: 30, nearFade: 40, edgeFade: 0.25, viewFade: 15, viewSoft: 30,
     cards: { on: true, count: 1, gain: 1, perCard: true, trim: true, billboard: true, texW: 1024, texH: 1024 },
@@ -391,6 +391,28 @@
     }
     out.gain = (lc.slices.gain * 2) / count;
     return seal(out);
+  };
+
+  // The field that takes in all of the light: out to where it falls under 1% of its peak, with the
+  // spot's own cone applied, the way the light in the engine does. It leaves room for the edge fade,
+  // so that only fades what lies past the light. Front half only, and no wider than 80 degrees.
+  C.autoField = function (doc, comp, edge) {
+    const N = comp.N, S = P.SIZE, half = S / 2;
+    const terms = doc.lightType === 'spot' && doc.cone ? P.coneTerms(doc.cone) : null;
+    const col = new Float64Array(half + 1);
+    let peak = 0;
+    for (let x = 0; x <= half; x++) {
+      let m = 0;
+      for (let y = 0; y < S; y++) m = Math.max(m, N[x + y * S]);
+      if (terms) m *= P.coneFactor(terms, (x * 180) / S);
+      col[x] = m; peak = Math.max(peak, m);
+    }
+    let reach = 3;
+    for (let x = half; x >= 0; x--) if (peak > 0 && col[x] >= peak * 0.01) { reach = Math.min(89, ((x + 1.5) * 180) / S); break; }
+    // The edge fade is still above 85% three quarters of the way into it.
+    const room = 1 - 0.75 * clamp(edge || 0, 0, 0.9);
+    const field = (Math.atan(Math.tan(reach * RAD) / room) * 180) / Math.PI;
+    return clamp(Math.ceil(field * 2) / 2, 3, 80);
   };
 
   // Rounds the opening off and fades it out toward its rim, so the cone has no hard outline down

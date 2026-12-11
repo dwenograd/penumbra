@@ -318,67 +318,77 @@
       // Slice plane through the centre. In Light cone mode it is the first card, and the rest follow it.
       const b = bearingNow();
       const cardTags = [];
+      // Lines get a dark outline under the colour, so they read on a bright mask as well as a dark one.
+      const halo = (path, width, color, dash) => {
+        ctx.save();
+        ctx.setLineDash(dash ? dash.map((n) => n * dpr) : []);
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(0,0,0,0.7)'; ctx.lineWidth = (width + 2.5) * dpr; path(); ctx.stroke();
+        ctx.strokeStyle = color; ctx.lineWidth = width * dpr; path(); ctx.stroke();
+        ctx.restore();
+      };
+      const seg = (ax, ay, bx, by) => () => { ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); };
       if (flat && app.doc.lc.cards.on) {
         const lc = app.doc.lc;
         const count = Math.max(1, Math.min(8, Math.round(lc.cards.count)));
         // A card is not a slice: it looks through the beam across its line and sums everything in a
-        // band as wide as Look-through. The band is shaded so that reads on the mask.
-        const band = (h, alpha) => {
-          const [ax, ay] = toScreen(ext, h), [bx, by] = toScreen(ext, h + 180);
-          const len = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / len, ny = (bx - ax) / len;
-          const hw = Math.max(0, Math.min(1, lc.depth)) * R;
-          if (hw < 1) return;
+        // band as wide as Look-through. What it doesn't see is dimmed, and arrows show the way it looks.
+        const [ax, ay] = toScreen(ext, b), [bx, by] = toScreen(ext, b + 180);
+        const len = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / len, ny = (bx - ax) / len;
+        const ux = (bx - ax) / len, uy = (by - ay) / len;
+        const hw = Math.max(0, Math.min(1, lc.depth)) * R;
+        if (hw < R * 0.99) {
           ctx.save();
           ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
-          ctx.globalAlpha = alpha; ctx.fillStyle = WARM;
+          ctx.fillStyle = 'rgba(0,0,0,0.5)';
           ctx.beginPath();
-          ctx.moveTo(ax + nx * hw, ay + ny * hw); ctx.lineTo(bx + nx * hw, by + ny * hw);
-          ctx.lineTo(bx - nx * hw, by - ny * hw); ctx.lineTo(ax - nx * hw, ay - ny * hw);
-          ctx.closePath(); ctx.fill();
-          ctx.globalAlpha = Math.min(1, alpha * 5); ctx.strokeStyle = WARM; ctx.setLineDash([3 * dpr, 4 * dpr]);
-          for (const s of [1, -1]) { ctx.beginPath(); ctx.moveTo(ax + nx * hw * s, ay + ny * hw * s); ctx.lineTo(bx + nx * hw * s, by + ny * hw * s); ctx.stroke(); }
-          // Arrows across the band: the way the card looks through the beam.
-          ctx.setLineDash([]); ctx.lineWidth = 1.25 * dpr;
-          const mx = (ax + bx) / 2, my = (ay + by) / 2, ux = (bx - ax) / len, uy = (by - ay) / len;
-          for (const off of [-0.55, 0.55]) {
-            const px = mx + ux * R * off, py = my + uy * R * off, tip = Math.min(hw, R * 0.5) * 0.8, head = 5 * dpr;
-            ctx.beginPath(); ctx.moveTo(px - nx * tip, py - ny * tip); ctx.lineTo(px + nx * tip, py + ny * tip); ctx.stroke();
-            ctx.beginPath(); ctx.moveTo(px + nx * tip, py + ny * tip);
-            ctx.lineTo(px + nx * (tip - head) + ux * head * 0.6, py + ny * (tip - head) + uy * head * 0.6);
-            ctx.moveTo(px + nx * tip, py + ny * tip);
-            ctx.lineTo(px + nx * (tip - head) - ux * head * 0.6, py + ny * (tip - head) - uy * head * 0.6);
-            ctx.stroke();
-          }
+          ctx.rect(cx - R - 2, cy - R - 2, 2 * R + 4, 2 * R + 4);
+          const far = R * 1.5;
+          ctx.moveTo(cx - ux * far + nx * hw, cy - uy * far + ny * hw); ctx.lineTo(cx - ux * far - nx * hw, cy - uy * far - ny * hw);
+          ctx.lineTo(cx + ux * far - nx * hw, cy + uy * far - ny * hw); ctx.lineTo(cx + ux * far + nx * hw, cy + uy * far + ny * hw);
+          ctx.closePath();
+          ctx.fill('evenodd');
           ctx.restore();
-        };
-        band(b, 0.1);
-        ctx.save();
-        ctx.strokeStyle = WARM; ctx.globalAlpha = 0.45; ctx.setLineDash([2 * dpr, 4 * dpr]);
+          if (hw >= 1) {
+            for (const sgn of [1, -1]) {
+              const ox = nx * hw * sgn, oy = ny * hw * sgn, reach = Math.sqrt(Math.max(R * R - hw * hw, 0));
+              halo(seg(cx + ox - ux * reach, cy + oy - uy * reach, cx + ox + ux * reach, cy + oy + uy * reach), 1.25, WARM, [4, 4]);
+            }
+          }
+        }
+        // Arrows across the band: the way the card looks through the beam.
+        if (hw >= 1) {
+          for (const off of [-0.55, 0.55]) {
+            const px = cx + ux * R * off, py = cy + uy * R * off, tip = Math.min(hw, R * 0.5) * 0.8, head = 7 * dpr;
+            const tx = px + nx * tip, ty = py + ny * tip;
+            halo(() => {
+              ctx.beginPath(); ctx.moveTo(px - nx * tip, py - ny * tip); ctx.lineTo(tx, ty);
+              ctx.moveTo(tx, ty); ctx.lineTo(tx - nx * head + ux * head * 0.6, ty - ny * head + uy * head * 0.6);
+              ctx.moveTo(tx, ty); ctx.lineTo(tx - nx * head - ux * head * 0.6, ty - ny * head - uy * head * 0.6);
+            }, 1.5, WARM);
+          }
+        }
         for (let c = 1; c < count; c++) {
           const h = b + (c * 180) / count;
-          const [ax, ay] = toScreen(ext, h), [bx, by] = toScreen(ext, h + 180);
-          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
-          cardTags.push([lc.cards.perCard ? `Card ${c + 1}` : `Card ${c + 1}, same picture`, ax, ay]);
+          const [px, py] = toScreen(ext, h), [qx, qy] = toScreen(ext, h + 180);
+          halo(seg(px, py, qx, qy), 1.5, WARM, [7, 5]);
+          cardTags.push([lc.cards.perCard ? `Card ${c + 1}` : `Card ${c + 1}, same picture`, px, py]);
         }
-        ctx.restore();
       }
       const [x0, y0] = toScreen(ext, b), [x1, y1] = toScreen(ext, b + 180);
       const [x2, y2] = toScreen(ext, b + 90), [x3, y3] = toScreen(ext, b + 270);
-      if (app.view.showPerp && !flat) {
-        ctx.strokeStyle = COOL; ctx.setLineDash([3 * dpr, 4 * dpr]);
-        ctx.beginPath(); ctx.moveTo(x2, y2); ctx.lineTo(x3, y3); ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      ctx.strokeStyle = WARM;
-      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      if (app.view.showPerp && !flat) halo(seg(x2, y2, x3, y3), 1, COOL, [3, 4]);
+      halo(seg(x0, y0, x1, y1), flat ? 2 : 1.25, WARM);
+      ctx.strokeStyle = WARM; ctx.lineWidth = dpr;
       for (const [hx, hy] of [[x0, y0], [x1, y1]]) {
         ctx.beginPath(); ctx.arc(hx, hy, 5 * dpr, 0, Math.PI * 2);
         if (app.view.bearingLock) { ctx.fillStyle = '#09090a'; ctx.fill(); ctx.stroke(); } else { ctx.fillStyle = WARM; ctx.fill(); }
       }
       // Names the two lines, since the chart below them plots what they cross.
       const tag = (text, x, y, color) => {
-        const inward = 44 * dpr, d = Math.hypot(cx - x, cy - y) || 1;
         const w = ctx.measureText(text).width + 8 * dpr, h = 15 * dpr, edge = 4 * dpr;
+        // Far enough in from the rim that the whole name sits inside the circle.
+        const d = Math.hypot(cx - x, cy - y) || 1, inward = Math.max(44 * dpr, w / 2 + 14 * dpr);
         // Kept inside the view, so a long name near the rim isn't cut off.
         const tx = Math.min(Math.max(x + ((cx - x) / d) * inward, w / 2 + edge), ctx.canvas.width - w / 2 - edge);
         const ty = Math.min(Math.max(y + ((cy - y) / d) * inward, h / 2 + edge), ctx.canvas.height - h / 2 - edge);

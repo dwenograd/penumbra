@@ -297,6 +297,8 @@
     // The light in the engine always applies its spot cone, so the cone always does too. Apply cone
     // only changes what the profile map shows.
     const spot = app.doc.lightType === 'spot' ? app.doc.cone : null;
+    // Matching the profile, the cone takes in all of the light, however wide it reaches.
+    if (lc.autoField && lc.spreadMode !== 'custom') lc.field = C.autoField(app.doc, app.comp, lc.edgeFade);
     app.mask = P.compositeMask(app.doc, C.MASK, lc.field, spot);
     app.mask.M = C.fadeEdges(app.mask.M, C.MASK, lc.edgeFade);
     app.built = C.build(app.mask.M, C.MASK, lc);
@@ -868,7 +870,11 @@
       lc.spreadMode = v;
       rebuilt();
     });
-    row(box, 'Field (°)', lc, 'field', 3, 80, 0.5);
+    if (lc.spreadMode !== 'custom') {
+      checkRow(box, 'Field follows the light, out to where it fades to 1%', lc.autoField, (v) => { lc.autoField = v; app.changed(); app.commit(); renderInspector(); });
+    }
+    // Setting the field by hand stops it following the light.
+    row(box, 'Field (°)', lc, 'field', 3, 80, 0.5, () => { if (lc.autoField && lc.spreadMode !== 'custom') { lc.autoField = false; renderInspector(); } });
     if (lc.spreadMode === 'custom') {
       row(box, 'Width (cm)', lc, 'width', 1, 1000, 1);
       row(box, 'Spread (°)', lc, 'spread', 0, 60, 0.1);
@@ -882,7 +888,7 @@
     box.append(size);
     hint(box, lc.spreadMode === 'custom'
       ? 'Field sets how much of the light the mask square covers. Width is that square at the opening, and Spread is how fast it grows. Zero spread is a parallel shaft, like sun through a window.'
-      : 'The cone leaves the light at the angles the profile has, so it matches the light it sits on. Field is the angle at the mask\'s edge, and Start is how far from the light the cone begins.');
+      : 'The cone leaves the light at the angles the profile has, so it matches the light it sits on. Field is the angle at the mask\'s edge: while it follows the light, it takes in everything the light reaches. Start is how far from the light the cone begins.');
 
     sub(box, 'Brightness');
     row(box, 'Dimming', lc, 'dim', 0, 1, 0.01);
@@ -1603,9 +1609,17 @@
       for (let y = 0; y < P.SIZE; y++) peak = Math.max(peak, N[x + y * P.SIZE]);
       if (peak * app.coneAt((x * 180) / P.SIZE) >= 0.02) { reach = ((x + 1) * 180) / P.SIZE; break; }
     }
-    app.doc.lc.field = Math.max(3, Math.min(80, Math.ceil(reach * 1.08)));
+    const lc = app.doc.lc;
+    if (lc.spreadMode !== 'custom') {
+      lc.autoField = true;
+      lc.field = P.cone.autoField(app.doc, app.comp, lc.edgeFade);
+      app.changed(); app.commit(); renderInspector();
+      status(`Field follows the light again: ${lc.field}°, out to where it fades to 1% of its peak.`);
+      return;
+    }
+    lc.field = Math.max(3, Math.min(80, Math.ceil(reach * 1.08)));
     app.changed(); app.commit(); renderInspector();
-    status(`Field set to ${app.doc.lc.field}°, where the beam falls to 2% of its peak.`);
+    status(`Field set to ${lc.field}°, where the beam falls to 2% of its peak.`);
   }
 
   async function save() {

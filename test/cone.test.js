@@ -437,3 +437,22 @@ test('the recipe explains the light function', () => {
   const text = C.recipe({ name: 'Test', lc, built: C.build(disc(15), S, lc), files: [], tint: [1, 1, 1], lightFn });
   assert.ok(/## Light function \(instead of the IES\)/.test(text) && /T_Test_LightFunction\.png/.test(text) && /2000 cd/.test(text) && /L\.y \/ L\.x/.test(text));
 });
+
+test('an automatic field takes in all of the light', () => {
+  const lc = C.complete(C.defaults());
+  assert.strictEqual(lc.autoField, true, 'on by default');
+  const wide = doc([beam(1, 45, { soft: 6 })], { lightType: 'spot', cone: { inner: 0, outer: 88.9 } });
+  const comp = P.composite(wide);
+  const field = C.autoField(wide, comp, 0.25);
+  // Out to where the light is under 1%, and the edge fade only starts past that.
+  let reach = 0;
+  for (let v = 0; v < 90; v += 0.25) if (Math.max(...[0, 90, 180, 270].map((h) => P.sample(comp.N, v, h))) >= 0.01) reach = v;
+  assert.ok(Math.tan(field * Math.PI / 180) * 0.8125 >= Math.tan(reach * Math.PI / 180) - 1e-6, `field ${field} leaves room for the fade past ${reach}`);
+  assert.ok(field <= 80);
+  // The spot's cone trims it, the way the light does.
+  const trimmed = C.autoField({ ...wide, cone: { inner: 0, outer: 20 } }, comp, 0.25);
+  assert.ok(trimmed < field && trimmed < 30, `outer cone trims it (${trimmed})`);
+  // A narrow light gets a narrow field.
+  const narrow = doc([beam(1, 6, { soft: 2 })], { lightType: 'spot', cone: { inner: 0, outer: 88.9 } });
+  assert.ok(C.autoField(narrow, P.composite(narrow), 0.25) < 15);
+});
