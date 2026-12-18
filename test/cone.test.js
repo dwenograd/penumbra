@@ -456,3 +456,20 @@ test('an automatic field takes in all of the light', () => {
   const narrow = doc([beam(1, 6, { soft: 2 })], { lightType: 'spot', cone: { inner: 0, outer: 88.9 } });
   assert.ok(C.autoField(narrow, P.composite(narrow), 0.25) < 15);
 });
+
+test('motion moves along the beam unless told to hang in the world', () => {
+  const lc = C.complete({ motion: { on: true, type: 'dust' } });
+  assert.equal(lc.motion.space, 'beam');
+  assert.deepEqual(lc.motion.world, { tile: 150, fall: 4, sway: 1, motes: 6 });
+});
+
+test('the recipe gives world dust its own settings and code', () => {
+  const lc = C.complete({ motion: { on: true, type: 'dust', space: 'world', world: { tile: 150, fall: 5, sway: 2, motes: 3 } } });
+  const recipe = (l) => C.recipe({ name: 'Test', lc: l, built: C.build(disc(15), S, l), files: [], tint: [1, 1, 1] });
+  const text = recipe(lc);
+  assert.ok(/\| DustTile \| 150(\.0)? cm/.test(text) && /\| DustFall \| 5(\.0+)? cm\/s/.test(text) && /\| DustSway \| 2(\.0+)? cm\/s/.test(text));
+  assert.ok(/## World dust/.test(text) && /float WorldDust\(/.test(text) && /\| DustMotes \| 3/.test(text) && /\| UseMotes \| 1 on cards/.test(text) && /\+ Motes/.test(text));
+  assert.ok(!/NoiseA tiling/.test(text));
+  const beamText = recipe(C.complete({ motion: { on: true } }));
+  assert.ok(/NoiseA tiling/.test(beamText) && !/World dust/.test(beamText));
+});

@@ -440,7 +440,7 @@
         };
       }
       case 'image': {
-        const im = imagePixels(l.data, l.blur || 0);
+        const im = imagePixels(l);
         const reach = 2 * Math.tan(clamp(l.size, 0.5, 85) * RAD);
         const tall = im.h / im.w;
         const flip = l.flip ? -1 : 1;
@@ -472,6 +472,7 @@
     for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
     return btoa(s);
   };
+  P.maskBytes = (data) => fromBase64(data.px);
   function boxBlur(src, w, h, radius) {
     const out = new Float32Array(src.length), tmp = new Float32Array(src.length);
     const pass = (from, to, n, stride, lines, lineStride) => {
@@ -490,21 +491,103 @@
     return out;
   }
   P.boxBlur = boxBlur;
-  function imagePixels(data, blur) {
+  // The grey level that best splits a picture into its dark and bright parts (Otsu's method), as a
+  // share of white. A photo of an opening gets cut here: brighter is open, darker is blocked.
+  P.autoCut = function (bytes) {
+    const hist = new Float64Array(256);
+    for (let i = 0; i < bytes.length; i++) hist[bytes[i]]++;
+    let sum = 0;
+    for (let i = 0; i < 256; i++) sum += i * hist[i];
+    // Where no pixels sit between the two parts, every level in the gap scores the same, so the cut
+    // goes in the middle of the gap, not at its dark end.
+    let wB = 0, sumB = 0, best = 0, first = 127, last = 127;
+    for (let i = 0; i < 256; i++) {
+      wB += hist[i];
+      if (!wB) continue;
+      const wF = bytes.length - wB;
+      if (!wF) break;
+      sumB += i * hist[i];
+      const d = sumB / wB - (sum - sumB) / wF, score = wB * wF * d * d;
+      if (score > best) { best = score; first = last = i; } else if (score === best) last = i;
+    }
+    return +(((first + last) / 2 + 0.5) / 255).toFixed(3);
+  };
+
+  // Turns a photo into a clean opening. Cut splits it into open and blocked. Tidy drops bright
+  // specks and thin slivers, and fills dark specks, smaller than that many pixels. Smooth rounds
+  // the stair-steps off the outline. The result is open or blocked with a soft edge between.
+  P.cleanMask = function (bytes, w, h, cut, tidy, smooth) {
+    const n = w * h;
+    let grey = new Float32Array(n);
+    for (let i = 0; i < n; i++) grey[i] = (bytes[i] || 0) / 255;
+    // A light blur first, so sensor grain and compression blocks don't speckle the cut.
+    grey = boxBlur(grey, w, h, 1);
+    let bin = new Float32Array(n);
+    for (let i = 0; i < n; i++) bin[i] = grey[i] > cut ? 1 : 0;
+    const size = Math.round(clamp(tidy || 0, 0, 64));
+    if (size > 0) {
+      // Opening: anything bright but thinner than this wears away and does not come back.
+      const r = Math.floor(size / 5);
+      if (r > 0) {
+        const worn = boxBlur(bin, w, h, r);
+        for (let i = 0; i < n; i++) worn[i] = worn[i] > 0.999 ? 1 : 0;
+        const back = boxBlur(worn, w, h, r);
+        for (let i = 0; i < n; i++) bin[i] = bin[i] && back[i] > 0.001 ? 1 : 0;
+      }
+      // Then islands: bright ones smaller than the size go dark, and dark ones go bright.
+      const seen = new Uint8Array(n), stack = new Int32Array(n), minArea = size * size;
+      for (const want of [1, 0]) {
+        seen.fill(0);
+        for (let s = 0; s < n; s++) {
+          if (seen[s] || bin[s] !== want) continue;
+          let top = 0, count = 0;
+          stack[top++] = s; seen[s] = 1;
+          const start = top - 1;
+          let edge = false;
+          // The stack doubles as the list of this island's pixels.
+          for (let k = start; k < top; k++) {
+            const p = stack[k], x = p % w, y = (p - x) / w;
+            count++;
+            if (x === 0 || y === 0 || x === w - 1 || y === h - 1) edge = true;
+            if (x > 0 && !seen[p - 1] && bin[p - 1] === want) { seen[p - 1] = 1; stack[top++] = p - 1; }
+            if (x < w - 1 && !seen[p + 1] && bin[p + 1] === want) { seen[p + 1] = 1; stack[top++] = p + 1; }
+            if (y > 0 && !seen[p - w] && bin[p - w] === want) { seen[p - w] = 1; stack[top++] = p - w; }
+            if (y < h - 1 && !seen[p + w] && bin[p + w] === want) { seen[p + w] = 1; stack[top++] = p + w; }
+          }
+          // The picture's surround is not a speck, however little of it is in frame.
+          if (count < minArea && !(want === 0 && edge)) for (let k = start; k < top; k++) bin[stack[k]] = 1 - want;
+        }
+      }
+    }
+    const round = Math.round(clamp(smooth || 0, 0, 32));
+    if (round > 0) {
+      const soft = boxBlur(boxBlur(bin, w, h, round), w, h, round);
+      for (let i = 0; i < n; i++) bin[i] = clamp((soft[i] - 0.5) * round * 1.5 + 0.5, 0, 1);
+    }
+    return bin;
+  };
+
+  function imagePixels(l) {
+    const data = l.data;
     let c = decoded.get(data);
     if (!c) {
-      const bytes = fromBase64(data.px);
-      const px = new Float32Array(data.w * data.h);
-      // The bytes are display values, as in any picture, so a mid grey lets through about a fifth of the light.
-      for (let i = 0; i < px.length; i++) px[i] = Math.pow((bytes[i] || 0) / 255, 2.2);
-      c = { sharp: px, blur: 0, px };
+      c = { bytes: fromBase64(data.px), key: null, px: null };
       decoded.set(data, c);
     }
-    const radius = Math.round(clamp(blur, 0, 64));
-    if (c.blur !== radius) {
+    const cut = clamp(l.cut || 0, 0, 0.99), tidy = l.tidy || 0, smooth = l.smooth || 0;
+    const radius = Math.round(clamp(l.blur || 0, 0, 64));
+    const key = `${cut}:${tidy}:${smooth}:${radius}`;
+    if (c.key !== key) {
+      let px;
+      if (cut > 0) px = P.cleanMask(c.bytes, data.w, data.h, cut, tidy, smooth);
+      else {
+        px = new Float32Array(data.w * data.h);
+        // The bytes are display values, as in any picture, so a mid grey lets through about a fifth of the light.
+        for (let i = 0; i < px.length; i++) px[i] = Math.pow((c.bytes[i] || 0) / 255, 2.2);
+      }
       // Two box passes are close to a Gaussian, and cheap at any radius.
-      c.px = radius ? boxBlur(boxBlur(c.sharp, data.w, data.h, radius), data.w, data.h, radius) : c.sharp;
-      c.blur = radius;
+      c.px = radius ? boxBlur(boxBlur(px, data.w, data.h, radius), data.w, data.h, radius) : px;
+      c.key = key;
     }
     return { w: data.w, h: data.h, px: c.px };
   }

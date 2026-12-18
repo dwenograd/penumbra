@@ -18,14 +18,14 @@ An IES profile can be asymmetric and hold noise like lens grime, so a beam can c
 ## Light cones
 A light cone is the unlit card or mesh that stands in for a beam in haze. The Light cone switch in the top bar turns the layer stack into the opening the light shines through, and builds the cone from it. The profile and the cone come from one set of layers, so they match.
 
-- **Opening mask:** the light seen along its beam, on a flat plane. Every layer works here, with handles to drag. Polygon, Vent and Perforation layers cut panel shapes, and Mask image brings in a picture of a vent, grate, window or gobo.
+- **Opening mask:** the light seen along its beam, on a flat plane. Every layer works here, with handles to drag. Polygon, Vent and Perforation layers cut panel shapes, and Mask image brings in a picture of a vent, grate, window or gobo. A photo or screenshot is cleaned up as it comes in: it is cut into open and blocked at the level that best splits it, specks and slivers are dropped, and the outline is smoothed. Cut, Tidy and Smooth on the layer adjust that, and Keep greys turns it off.
 - **Cards:** one to eight flat cards through the beam. Each card shows the beam from its own side, packed side by side in one texture, so an uneven beam reads right from anywhere. New cones start with a single card that turns to face the camera.
 - **Shell:** a skin that follows the mask's outline and widens with the beam. Each separate opening gets its own shaft, or Merge wraps neighbours in one skin. The outlines are drawn on the mask in blue.
 - **Slices:** planes across the beam that show the mask, for looking along the beam.
 - **Spread:** match the profile, so the cone leaves at the light's own angles, or set an opening width and a spread yourself. Zero spread is a parallel shaft.
 - **Fades:** Edge fade softens the cone's outline and is baked into the textures, so it costs nothing at runtime. View fade hides cards and shell when the camera looks along the beam. Facing, depth and camera fades round it out.
 - **Length chart:** the beam from the side, with a falloff curve to drag.
-- **Motion:** two panning layers of a tiling noise texture, flicker, and a spin that turns the whole light.
+- **Motion:** two panning layers of a tiling noise texture, flicker, and a spin that turns the whole light. The noise can move along the beam, or hang in the world: dust that sinks straight down through the shaft whichever way it points, with specks that glint on the cards.
 - **Preview:** the cone drawn over the room the profile lights, with the same material the recipe describes. Fly around and through it in Free view.
 - **Export cone:** one zip with a `.glb` and `.obj`, the card, mask and noise textures at 8 or 16 bits, the matching `.ies`, the same profile as a lossless 16-bit light function texture (a gobo for a spot, the whole sphere for a point light), and a material recipe with every value and a Custom node. The `.glb` opens here again with its layers.
 

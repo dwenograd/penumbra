@@ -18,7 +18,7 @@
     cards: { on: true, count: 1, gain: 1, perCard: true, trim: true, billboard: true, texW: 1024, texH: 1024 },
     shell: { on: false, gain: 0.5, threshold: 0.2, merge: 0, detail: 0.75, holes: false, rings: 10 },
     slices: { on: false, count: 16, gain: 1 },
-    motion: { on: true, type: 'cloud', seed: 1, strength: 0.45, a: { tileU: 1, tileV: 1, u: 0.01, v: -0.04 }, b: { tileU: 2, tileV: 1, u: -0.015, v: -0.025 }, flicker: 0, flickerSpeed: 6, spin: 0, size: 256 },
+    motion: { on: true, type: 'cloud', seed: 1, strength: 0.45, a: { tileU: 1, tileV: 1, u: 0.01, v: -0.04 }, b: { tileU: 2, tileV: 1, u: -0.015, v: -0.025 }, flicker: 0, flickerSpeed: 6, spin: 0, size: 256, space: 'beam', world: { tile: 150, fall: 4, sway: 1, motes: 6 } },
     export: { axis: 'down', bits: 8, mirror: false, embed: true },
   });
 
@@ -855,10 +855,18 @@
       `| ViewFadeSoftness | ${f(lc.viewSoft, 1)}° | They fade back in over this many degrees past it. |`,
       `| UseViewFade | 1 on cards and shell, 0 on slices | Slices carry the look along the beam, so they stay. |`,
       `| NoiseStrength | ${m.on ? f(m.strength) : 0} | 0 turns the panning noise off. |`,
-      `| NoiseA tiling | ${f(m.a.tileU)}, ${f(m.a.tileV)} | U runs across or around the beam, V along it. |`,
-      `| NoiseA speed | ${f(m.a.u, 3)}, ${f(m.a.v, 3)} | UV units per second. Negative V drifts away from the light. |`,
-      `| NoiseB tiling | ${f(m.b.tileU)}, ${f(m.b.tileV)} | |`,
-      `| NoiseB speed | ${f(m.b.u, 3)}, ${f(m.b.v, 3)} | |`,
+      ...(m.on && m.space === 'world' ? [
+        `| DustTile | ${f(m.world.tile, 1)} cm | World size of one repeat of the noise. The noise is read from world position, so it stays put in the air while the cone or camera moves. |`,
+        `| DustFall | ${f(m.world.fall, 2)} cm/s | How fast it sinks, straight down in the world whichever way the beam points. |`,
+        `| DustSway | ${f(m.world.sway, 2)} cm/s | Sideways drift. |`,
+        `| DustMotes | ${m.type === 'dust' ? f(m.world.motes, 2) : 0} | How much brighter than the haze the specks glint. 0 leaves them out. |`,
+        `| UseMotes | 1 on cards, 0 on shell and slices | Shell walls and slices are stacked sheets. A speck would show once on each, as a dotted line. |`,
+      ] : [
+        `| NoiseA tiling | ${f(m.a.tileU)}, ${f(m.a.tileV)} | U runs across or around the beam, V along it. |`,
+        `| NoiseA speed | ${f(m.a.u, 3)}, ${f(m.a.v, 3)} | UV units per second. Negative V drifts away from the light. |`,
+        `| NoiseB tiling | ${f(m.b.tileU)}, ${f(m.b.tileV)} | |`,
+        `| NoiseB speed | ${f(m.b.u, 3)}, ${f(m.b.v, 3)} | |`,
+      ]),
       `| Flicker | ${f(m.flicker)} at ${f(m.flickerSpeed, 1)} | Share of brightness that wavers, and how fast. |`, '');
     lines.push('Per part:', '');
     const gain = (kind) => f(built.parts.find((p) => p.material === kind).gain, 4);
@@ -868,8 +876,10 @@
     lines.push('', '## Node graph', '',
       '1. `Shape` = TextureSample(Shape texture, UV0).r, or 1 for the shell.',
       '2. `Fade` = VertexColor.r. It holds the falloff along the length.',
-      '3. `NoiseA` = TextureSample(Noise, UV1 * TilingA + Time * SpeedA).r, and the same for `NoiseB`.',
-      '4. `Noise` = lerp(1, saturate(NoiseA * NoiseB * 4 * 0.5) * 2, NoiseStrength).',
+      m.space === 'world'
+        ? '3. `NoiseA` and `NoiseB` read the noise texture from world position, not UVs, and `Motes` is added to `Noise` in step 4. See World dust below.'
+        : '3. `NoiseA` = TextureSample(Noise, UV1 * TilingA + Time * SpeedA).r, and the same for `NoiseB`.',
+      '4. `Noise` = lerp(1, saturate(NoiseA * NoiseB * 4 * 0.5) * 2, NoiseStrength)' + (m.on && m.space === 'world' ? ' + Motes.' : '.'),
       '5. `Facing` = pow(abs(dot(PixelNormalWS, CameraVector)), FacingPower).',
       '6. `Soft` = DepthFade(DepthFade distance) * saturate(PixelDepth / CameraFade) * View, where',
       '   `View` = lerp(1, smoothstep(ViewFadeAngle, ViewFadeAngle + ViewFadeSoftness, degrees(acos(abs(dot(CameraVector, BeamAxis))))), UseViewFade).',
@@ -883,10 +893,39 @@
       '// CameraVector, BeamAxis (float3), ViewFadeAngle, ViewFadeSoftness, UseViewFade',
       'float off = degrees(acos(saturate(abs(dot(CameraVector, BeamAxis)))));',
       'Soft *= lerp(1.0, smoothstep(ViewFadeAngle, ViewFadeAngle + max(ViewFadeSoftness, 0.001), off), UseViewFade);',
-      'float n = lerp(1.0, saturate(NoiseA * NoiseB * 2.0) * 2.0, NoiseStrength);',
+      'float n = lerp(1.0, saturate(NoiseA * NoiseB * 2.0) * 2.0, NoiseStrength)' + (m.on && m.space === 'world' ? ' + Motes; // Motes: see World dust below' : ';'),
       'float face = pow(abs(Facing), FacingPower);',
       'float flick = 1.0 - Flicker * (0.5 + 0.25 * sin(Time * FlickerSpeed) + 0.25 * sin(Time * FlickerSpeed * 2.7 + 1.3));',
       'return Tint * (Intensity * PartGain * Shape * Fade * n * face * Soft * flick);', '```', '');
+    if (m.on && m.space === 'world') {
+      lines.push('## World dust', '',
+        'The two noise layers are read from world position, so the dust hangs in the air and sinks straight down, whichever way the beam points and however the cone or camera moves. Each layer is a world-aligned (triplanar) read: the texture is projected from three sides and blended by which way the surface faces, so no card, shell wall or slice smears it. Most material editors have a world-aligned texture node that does the blend; the code below is the same thing by hand.', '',
+        '```hlsl',
+        '// P: absolute world position in cm. N: the surface\'s world normal. Written for Z up; if your',
+        '// engine has Y up, swap the Y and Z of both. DustTile in cm, DustFall and DustSway in cm/s.',
+        '// Set the noise texture to wrap.',
+        'float WorldDust(float3 P, float3 N, float Tile, float2 Drift, float Offset)',
+        '{',
+        '    float3 q = P / Tile;',
+        '    float s = Time * Drift.x / Tile, f = Time * Drift.y / Tile;',
+        '    float3 w = abs(normalize(N)); w *= w; w *= w; w /= (w.x + w.y + w.z);',
+        '    float a = NoiseTex.Sample(NoiseSampler, float2(q.y + s, q.z + f) + Offset).r;',
+        '    float b = NoiseTex.Sample(NoiseSampler, float2(q.x + s, q.z + f) + Offset + 0.5).r;',
+        '    // Seen from above, height slides the pattern sideways, so falling dust still changes a level plane.',
+        '    float c = NoiseTex.Sample(NoiseSampler, float2(q.x + s, q.y) + (q.z + f) * float2(0.37, 0.61) + Offset + 0.25).r;',
+        '    return a * w.x + b * w.y + c * w.z;',
+        '}',
+        'float NoiseA = WorldDust(P, N, DustTile, float2(DustSway, DustFall), 0.0);',
+        'float NoiseB = WorldDust(P, N, DustTile * 0.61, float2(-0.7 * DustSway, 1.3 * DustFall), 0.37);',
+        ...(m.type === 'dust' ? [
+          '// In the dust texture everything above 0.6 is a speck. They come out of the haze and glint on cards only.',
+          'float Motes = DustMotes * UseMotes * NoiseStrength * (smoothstep(0.65, 1.0, NoiseA) + smoothstep(0.65, 1.0, NoiseB));',
+          'NoiseA = min(NoiseA, 0.6); NoiseB = min(NoiseB, 0.6);',
+        ] : ['float Motes = 0.0; // Only the dust texture has specks.']),
+        '// Then Noise = lerp(1, saturate(NoiseA * NoiseB * 2) * 2, NoiseStrength) + Motes.',
+        '```', '',
+        'The specks are small in the texture, so keep its mips on and expect them to fade into plain haze with distance, as real dust does.', '');
+    }
     if (m.on && m.spin) {
       lines.push('## Spin', '',
         `The preview turns the whole light about its beam at ${f(m.spin, 1)} turns a minute. In the engine, parent the light and the cone meshes to one object and rotate that at ${f(m.spin * 6, 1)} degrees a second about the beam. The IES profile turns with the light, so the pattern on the floor follows the cone.`, '');

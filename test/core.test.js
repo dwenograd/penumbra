@@ -351,3 +351,63 @@ test('multiply depth darkens by that many stops and fades its edge in stops', ()
   assert.ok(at({ ...ring, depth: P.FULL_DEPTH }, 30) < 1e-4, 'full depth is the plain multiply to black');
   assert.ok(at(ring, 30) < 1e-4, 'layers saved before Depth keep the plain multiply');
 });
+
+// A picture of an opening as a photo would have it: bright glass with a darker bar, grey wall, grain and specks.
+function photo(w, h) {
+  const b = new Uint8Array(w * h);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const inside = x >= 16 && x < w - 16 && y >= 16 && y < h - 16;
+    const bar = Math.abs(x - w / 2) < 4;
+    b[x + y * w] = (inside && !bar ? 200 : 60) + Math.round((rnd() - 0.5) * 30);
+  }
+  // A bright speck on the wall, a dark speck in the glass, and a one pixel bright sliver along the wall.
+  for (let y = 4; y < 7; y++) for (let x = 4; x < 7; x++) b[x + y * w] = 250;
+  for (let y = 40; y < 43; y++) for (let x = 30; x < 33; x++) b[x + y * w] = 10;
+  for (let y = 20; y < 70; y++) b[8 + y * w] = 250;
+  return b;
+}
+
+test('the automatic cut lands between a photo\'s dark and bright parts', () => {
+  const cut = P.autoCut(photo(96, 96));
+  assert.ok(cut > 80 / 255 && cut < 180 / 255, String(cut));
+});
+
+test('cleaning a mask drops specks and slivers, fills pinholes, and keeps the bars', () => {
+  const w = 96, h = 96, b = photo(w, h);
+  const cut = P.autoCut(b);
+  const raw = P.cleanMask(b, w, h, cut, 0, 0), m = P.cleanMask(b, w, h, cut, 8, 0);
+  const at = (M, x, y) => M[x + y * w];
+  // Without tidying, the blemishes are in the mask.
+  assert.equal(at(raw, 5, 5), 1);
+  assert.equal(at(raw, 31, 41), 0);
+  // With it they are gone, and every pixel is fully open or fully blocked.
+  assert.equal(at(m, 5, 5), 0);
+  assert.equal(at(m, 8, 40), 0);
+  assert.equal(at(m, 31, 41), 1);
+  assert.ok(m.every((v) => v === 0 || v === 1));
+  // The glass, the bar down the middle and the wall are where they were.
+  assert.equal(at(m, 30, 60), 1);
+  assert.equal(at(m, 70, 30), 1);
+  assert.equal(at(m, 48, 48), 0);
+  assert.equal(at(m, 2, 50), 0);
+});
+
+test('smoothing a cleaned mask softens only its outline', () => {
+  const w = 96, h = 96, b = photo(w, h);
+  const m = P.cleanMask(b, w, h, P.autoCut(b), 8, 3);
+  assert.equal(m[30 + 60 * w], 1);
+  assert.equal(m[2 + 50 * w], 0);
+  assert.ok(m.some((v) => v > 0.05 && v < 0.95));
+});
+
+test('a mask image layer uses its cut, and without one keeps the picture\'s greys', () => {
+  const w = 96, h = 96;
+  const data = { w, h, px: P.toBase64(photo(w, h)) };
+  const layer = (extra) => ({ id: 77, type: 'image', enabled: true, blend: 'normal', gain: 0, mix: 1, aimV: 0, aimH: 0, roll: 0, squash: 1, size: 30, blur: 0, flip: false, data, ...extra });
+  const mid = (l) => { const g = P.maskGrid(64, 30); const F = P.layerField(l, g); return F[40 + 20 * 64]; };
+  const grey = mid(layer({}));
+  assert.ok(grey > 0.4 && grey < 0.75, String(grey));
+  assert.equal(mid(layer({ cut: 0.5, tidy: 8, smooth: 0 })), 1);
+});

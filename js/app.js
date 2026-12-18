@@ -93,7 +93,7 @@
       mk('noise', 'Dirty glass', { blend: 'multiply', scale: 8, contrast: 0.2, seed: 2 }),
     ], { field: 28, spreadMode: 'custom', width: 150, spread: 2, length: 420, dim: 0.2, intensity: 0.45, falloff: SOFT_ENDS,
       shell: { on: true, threshold: 0.4, rings: 6 }, slices: { on: true, count: 20 },
-      motion: { type: 'dust', strength: 0.5, a: { tileU: 2, tileV: 2, u: 0.01, v: -0.01 }, b: { tileU: 3, tileV: 3, u: -0.008, v: -0.015 } } }),
+      motion: { type: 'dust', strength: 0.5, space: 'world', world: { tile: 150, fall: 4, sway: 1, motes: 6 }, a: { tileU: 2, tileV: 2, u: 0.01, v: -0.01 }, b: { tileU: 3, tileV: 3, u: -0.008, v: -0.015 } } }),
     'cone-vent': () => coneDoc('Vent slats', [
       mk('vent', 'Vent', { blend: 'normal', count: 6, width: 22, slot: 1.4, gap: 2.6, round: 0.6, lean: 0, soft: 0.4 }),
     ], { field: 28, spreadMode: 'custom', width: 70, spread: 5, length: 240, bearing: 90, intensity: 0.6, falloff: SOFT_ENDS,
@@ -662,7 +662,7 @@
     poly: [['Sides', 'sides', 3, 12, 1], ['Corner angle', 'radius', 0.5, 85, 0.1], ['Star', 'star', 0, 0.95, 0.01], ['Softness', 'soft', 0, 30, 0.1]],
     vent: [['Slots', 'count', 1, 24, 1], ['Half width', 'width', 0.5, 85, 0.1], ['Slot half height', 'slot', 0.1, 20, 0.05], ['Gap', 'gap', 0, 30, 0.05], ['Corner round', 'round', 0, 1, 0.01], ['Lean', 'lean', -60, 60, 0.5], ['Softness', 'soft', 0, 10, 0.05]],
     grid: [['Spacing', 'pitch', 0.5, 45, 0.1], ['Open', 'open', 0.02, 1, 0.01], ['Softness', 'soft', 0, 10, 0.05]],
-    image: [['Half width', 'size', 0.5, 85, 0.1], ['Blur', 'blur', 0, 40, 1]],
+    image: [['Half width', 'size', 0.5, 85, 0.1], ['Cut', 'cut', 0, 0.95, 0.005], ['Tidy (px)', 'tidy', 0, 40, 1], ['Smooth (px)', 'smooth', 0, 12, 1], ['Blur', 'blur', 0, 40, 1]],
     repeat: [['Count', 'count', 1, 48, 1], ['Sharpness', 'sharp', 0, 1, 0.01], ['Inner', 'inner', 0, 180, 0.5], ['Outer', 'outer', 0, 180, 0.5], ['Outer fade', 'fade', 0, 40, 0.5], ['Phase', 'phase', 0, 360, 0.5]],
     noise: [['Scale', 'scale', 0.5, 45, 0.1], ['Contrast', 'contrast', 0, 1, 0.01], ['Seed', 'seed', 1, 999, 1]],
     levels: [['In black', 'inBlack', 0, 1, 0.005], ['In white', 'inWhite', 0, 1, 0.005], ['Gamma', 'gamma', 0.1, 5, 0.01], ['Out black', 'outBlack', 0, 1, 0.005], ['Out white', 'outWhite', 0, 1, 0.005]],
@@ -813,7 +813,13 @@
     for (const [label, key, a, b, c] of FIELDS[l.type] || []) row(box, label, l, key, a, b, c);
     if (l.type === 'image') {
       checkRow(box, 'Flip left to right', !!l.flip, (v) => { l.flip = v; app.changed(); app.commit(); });
-      box.append(el('p', { class: 'hint' }, `${l.source || 'A picture'}, ${l.data.w} × ${l.data.h}. White lets light through and black blocks it. Half width is the angle from its middle to its side edge. Use Levels above it to harden or shift its edge.`));
+      box.append(el('div', { class: 'btn-row' },
+        el('button', { type: 'button', title: 'Find the grey level that best splits this picture into open and blocked', onclick: () => {
+          l.cut = P.autoCut(P.maskBytes(l.data)); if (!l.tidy) l.tidy = 8; if (!l.smooth) l.smooth = 2;
+          app.changed(); app.commit(); renderInspector();
+        } }, 'Clean up automatically'),
+        el('button', { type: 'button', title: 'Use the picture\'s own greys, untouched', onclick: () => { l.cut = 0; app.changed(); app.commit(); renderInspector(); } }, 'Keep greys')));
+      box.append(el('p', { class: 'hint' }, `${l.source || 'A picture'}, ${l.data.w} × ${l.data.h}. White lets light through and black blocks it. Half width is the angle from its middle to its side edge. Cut turns a photo into a clean opening: brighter than Cut is open, darker is blocked, and 0 keeps the picture's greys. Tidy drops bright specks and slivers and fills dark specks smaller than that many pixels. Smooth rounds the outline, and Blur softens it.`));
     }
     if (l.type === 'grid') {
       selectRow(box, 'Holes', l.shape || 'round', { round: 'Round', square: 'Square', diamond: 'Diamond' }, (v) => { l.shape = v; app.changed(); app.commit(); });
@@ -936,12 +942,27 @@
     row(box, 'Seed', m, 'seed', 1, 99, 1);
     selectRow(box, 'Size', String(m.size), { 128: '128 × 128', 256: '256 × 256', 512: '512 × 512' }, (v) => { m.size = +v; rebuilt(); });
     row(box, 'Strength', m, 'strength', 0, 1, 0.01, null, true);
-    for (const [key, name] of [['a', 'Layer A'], ['b', 'Layer B']]) {
-      sub(box, name);
-      row(box, 'Tile across', m[key], 'tileU', 1, 8, 1, null, true);
-      row(box, 'Tile along', m[key], 'tileV', 0.25, 8, 0.25, null, true);
-      row(box, 'Drift across', m[key], 'u', -0.5, 0.5, 0.005, null, true);
-      row(box, 'Drift along', m[key], 'v', -0.5, 0.5, 0.005, null, true);
+    selectRow(box, 'Moves', m.space, { beam: 'Along the beam', world: 'In the world: dust sinking through it' }, (v) => {
+      m.space = v;
+      // Specks read as dust. Cloud and streaks read as haze, so the switch picks the texture that fits.
+      if (v === 'world' && m.type !== 'dust') m.type = 'dust';
+      rebuilt();
+    });
+    if (m.space === 'world') {
+      sub(box, 'Dust in the air');
+      row(box, 'Tile size (cm)', m.world, 'tile', 10, 600, 1, null, true);
+      row(box, 'Fall (cm/s)', m.world, 'fall', -30, 30, 0.1, null, true);
+      row(box, 'Sway (cm/s)', m.world, 'sway', -15, 15, 0.1, null, true);
+      if (m.type === 'dust') row(box, 'Mote glint', m.world, 'motes', 0, 20, 0.1, null, true);
+      hint(box, 'The noise is read from where the cone is in the world, not from its UVs. The dust hangs in the air and sinks straight down whichever way the beam points, and it stays put when the cone or the camera moves. Tile size is how big one repeat is. A negative Fall rises, like heat or embers. Mote glint is how much brighter than the haze the specks are. They are small, so they show close up and melt into haze from across the room.');
+    } else {
+      for (const [key, name] of [['a', 'Layer A'], ['b', 'Layer B']]) {
+        sub(box, name);
+        row(box, 'Tile across', m[key], 'tileU', 1, 8, 1, null, true);
+        row(box, 'Tile along', m[key], 'tileV', 0.25, 8, 0.25, null, true);
+        row(box, 'Drift across', m[key], 'u', -0.5, 0.5, 0.005, null, true);
+        row(box, 'Drift along', m[key], 'v', -0.5, 0.5, 0.005, null, true);
+      }
     }
     sub(box, 'Flicker');
     row(box, 'Amount', m, 'flicker', 0, 1, 0.01, null, true);
@@ -949,7 +970,7 @@
     sub(box, 'Spin');
     row(box, 'Turns a minute', m, 'spin', -120, 120, 0.5, null, true);
     hint(box, 'Turns the whole light about its beam: fan blades, a rotating beacon, a gobo wheel. The profile turns too, so the pattern on the floor follows the cone.');
-    hint(box, 'The two layers read the same texture at different sizes and speeds, and multiply. That breaks up the repeat, so it reads as drifting haze. Drift is in tiles per second, and a negative Drift along moves away from the light. Keep Tile across whole so a shell has no seam.');
+    if (m.space !== 'world') hint(box, 'The two layers read the same texture at different sizes and speeds, and multiply. That breaks up the repeat, so it reads as drifting haze. Drift is in tiles per second, and a negative Drift along moves away from the light. Keep Tile across whole so a shell has no seam.');
   }
 
   function renderBuild(box) {
@@ -1525,13 +1546,13 @@
       const rgba = ctx.getImageData(0, 0, c.width, c.height).data, grey = new Uint8Array(c.width * c.height);
       for (let i = 0; i < grey.length; i++) grey[i] = Math.round(0.2126 * rgba[i * 4] + 0.7152 * rgba[i * 4 + 1] + 0.0722 * rgba[i * 4 + 2]);
       const cone = app.view.mode === 'cone';
-      const l = mk('image', file.name.replace(/\.[^.]+$/, ''), { blend: 'multiply', size: cone ? Math.max(1, Math.round(app.doc.lc.field * 0.8)) : 30, blur: 0, flip: false, source: file.name, data: { w: c.width, h: c.height, px: P.toBase64(grey) } });
+      const l = mk('image', file.name.replace(/\.[^.]+$/, ''), { blend: 'multiply', size: cone ? Math.max(1, Math.round(app.doc.lc.field * 0.8)) : 30, cut: P.autoCut(grey), tidy: 8, smooth: 2, blur: 0, flip: false, source: file.name, data: { w: c.width, h: c.height, px: P.toBase64(grey) } });
       app.doc.layers.push(l);
       app.view.active = l.id;
       app.view.sideTab = 'layer';
       updateSegs();
       app.changed(); app.commit(); renderInspector();
-      status(`Added ${file.name} as a mask layer. It multiplies the light below it: white lets light through.${scale < 1 ? ' It was scaled down to 512 pixels.' : ''}`);
+      status(`Added ${file.name} as a mask layer and cleaned it up: brighter than ${Math.round(l.cut * 100)}% grey is open. Adjust Cut, Tidy and Smooth on the layer.${scale < 1 ? ' It was scaled down to 512 pixels.' : ''}`);
     } catch (e) {
       status(`Could not read ${file.name} as an image.`, true);
     }

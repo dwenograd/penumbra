@@ -182,6 +182,21 @@
   uniform float viewFade, viewSoft, useView;
   uniform vec3 beamAxis;
   uniform vec4 panA, panB;
+  uniform bool worldNoise;
+  uniform vec3 dust;
+  uniform float motes, useMotes;
+  uniform bool specks;
+  // The noise read from where the surface is in the room, from three sides, each weighted by how
+  // squarely the surface faces it. Y is up here. Seen from above, height slides the pattern
+  // sideways, so dust falling through a level plane still changes what the plane shows.
+  float worldTex(vec3 p, float tile, vec2 drift, vec3 w, float off) {
+    vec3 q = p / tile;
+    float s = time * drift.x / tile, f = time * drift.y / tile;
+    float a = texture(noise, vec2(q.z + s, q.y + f) + off).r;
+    float b = texture(noise, vec2(q.x + s, q.y + f) + off + 0.5).r;
+    float c = texture(noise, vec2(q.x + s, q.z) + (q.y + f) * vec2(0.37, 0.61) + off + 0.25).r;
+    return a * w.x + c * w.y + b * w.z;
+  }
   void main() {
     vec3 v = wp - camPos;
     float dist = length(v);
@@ -204,8 +219,24 @@
     if (useShape) { s = texture(shape, t0).r; s *= s; }
     float n = 1.0;
     if (strength > 0.0) {
-      float na = texture(noise, t1 * panA.xy + time * panA.zw).r, nb = texture(noise, t1 * panB.xy + time * panB.zw).r;
-      n = mix(1.0, clamp(na * nb * 4.0, 0.0, 2.0), strength);
+      float na, nb;
+      if (worldNoise) {
+        vec3 w = abs(normalize(wn + 1e-5));
+        w *= w; w *= w; w /= w.x + w.y + w.z;
+        na = worldTex(wp, dust.x, dust.zy, w, 0.0);
+        nb = worldTex(wp, dust.x * 0.61, vec2(-0.7 * dust.z, 1.3 * dust.y), w, 0.37);
+      } else {
+        na = texture(noise, t1 * panA.xy + time * panA.zw).r;
+        nb = texture(noise, t1 * panB.xy + time * panB.zw).r;
+      }
+      // In the dust texture everything above 0.6 is a speck. In the world they glint on cards only:
+      // shell walls and slices are stacked sheets, and a speck would show once on each as a dotted line.
+      float glint = 0.0;
+      if (specks) {
+        glint = motes * useMotes * (smoothstep(0.65, 1.0, na) + smoothstep(0.65, 1.0, nb));
+        na = min(na, 0.6); nb = min(nb, 0.6);
+      }
+      n = mix(1.0, clamp(na * nb * 4.0, 0.0, 2.0), strength) + glint * strength;
     }
     float face = pow(abs(dot(normalize(wn), rd)), facingPower);
     float flick = 1.0 - flicker * (0.5 + 0.25 * sin(time * flickerSpeed) + 0.25 * sin(time * flickerSpeed * 2.7 + 1.3));
@@ -416,6 +447,10 @@
       gl.uniform1f(c('flickerSpeed'), m.flickerSpeed);
       gl.uniform4f(c('panA'), m.a.tileU, m.a.tileV, m.a.u, m.a.v);
       gl.uniform4f(c('panB'), m.b.tileU, m.b.tileV, m.b.u, m.b.v);
+      gl.uniform1i(c('worldNoise'), m.space === 'world' ? 1 : 0);
+      gl.uniform3f(c('dust'), Math.max(m.world.tile, 1) / 100, m.world.fall / 100, m.world.sway / 100);
+      gl.uniform1f(c('motes'), m.world.motes);
+      gl.uniform1i(c('specks'), m.space === 'world' && m.type === 'dust' ? 1 : 0);
       gl.uniform1i(c('direct'), buffered ? 0 : 1);
       gl.uniform1i(c('shape'), 1);
       gl.uniform1i(c('noise'), 2);
@@ -433,6 +468,7 @@
           gl.bindTexture(gl.TEXTURE_2D, mesh.material === 'slice' ? maskTex.t : cardTex.t);
           gl.uniform1f(c('gain'), mesh.gain);
           gl.uniform1f(c('useView'), mesh.material === 'slice' ? 0 : 1);
+          gl.uniform1f(c('useMotes'), mesh.material === 'shell' || mesh.material === 'slice' ? 0 : 1);
           gl.bindVertexArray(mesh.vao);
           gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
         }
